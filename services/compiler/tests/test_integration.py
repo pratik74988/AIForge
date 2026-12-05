@@ -3,7 +3,10 @@ import pandas as pd
 from compiler.compiler import PipelineCompiler
 from planner.models.planner_result import PlannerResult
 from policy.compliance import check_compliance
-
+from execution.execution_service import ExecutionService
+from orchestration.training_orchestrator import TrainingOrchestrator
+from tracking.adapters.mlflow import MLflowTrackingBackend
+from tracking.tracking_service import TrackingService
 
 def make_planner_result() -> PlannerResult:
     return PlannerResult.model_validate(
@@ -139,3 +142,40 @@ def test_planner_result_produces_executable_pipeline():
     assert len(predictions) == len(X)
     assert set(predictions).issubset({0, 1})
 
+def test_full_training_flow_executes_and_tracks_model(tmp_path):
+    planner_result = make_planner_result()
+    spec = planner_result.proposed_spec
+
+    compliance_result = check_compliance(spec)
+    compiled = PipelineCompiler().compile(spec, compliance_result)
+
+    X = pd.DataFrame({
+        "age": [20 + i for i in range(40)],
+        "income": [20000 + i * 1500 for i in range(40)],
+        "city": ["Pune", "Mumbai"] * 20,
+    })
+    y = pd.Series([0] * 20 + [1] * 20, name="target")
+
+    tracking_uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
+    tracking_service = TrackingService(
+        MLflowTrackingBackend(tracking_uri=tracking_uri)
+    )
+
+    orchestrator = TrainingOrchestrator(
+        execution_service=ExecutionService(),
+        tracking_service=tracking_service,
+    )
+
+    result = orchestrator.run(
+        X=X,
+        y=y,
+        spec=spec,
+        compiled_pipeline=compiled,
+        experiment_name="aiforge-integration-test",
+    )
+
+    assert result.execution.result.fitted_pipeline is not None
+    assert result.execution.result.metrics
+    assert result.tracking.status == "FINISHED"
+    assert result.tracking.run_id
+    assert result.tracking.metrics

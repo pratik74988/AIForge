@@ -39,24 +39,45 @@ class SplitStrategy(str, Enum):
     TIME = "time"
 
 
+
 class TaskSpec(BaseModel):
     """Defines the machine-learning problem to solve."""
 
     model_config = ConfigDict(extra="forbid")
 
     type: TaskType
-    target: str = Field(min_length=1)
+    target: str | None = None
 
     @field_validator("target")
     @classmethod
-    def validate_target(cls, value: str) -> str:
+    def validate_target(cls, value: str | None) -> str | None:
         """Reject empty or whitespace-only target names."""
+        if value is None:
+            return None
+
         value = value.strip()
 
         if not value:
             raise ValueError("Target name must not be empty.")
 
         return value
+
+    @model_validator(mode="after")
+    def validate_target_for_task(self):
+        """Require targets for supervised tasks only."""
+        if self.type in {TaskType.CLASSIFICATION, TaskType.REGRESSION}:
+            if self.target is None:
+                raise ValueError(
+                    f"Target is required for {self.type.value} tasks."
+                )
+
+        if self.type == TaskType.CLUSTERING and self.target is not None:
+            raise ValueError(
+                "Target must be omitted for clustering tasks."
+            )
+
+        return self
+
 
 class FeatureSpec(BaseModel):
     """
@@ -188,6 +209,7 @@ class PreprocessingSpec(BaseModel):
     steps: list[PreprocessingStep] = Field(default_factory=list)
 
 
+
 class SplitSpec(BaseModel):
     """Defines how the dataset should be divided for training and evaluation."""
 
@@ -197,16 +219,27 @@ class SplitSpec(BaseModel):
     test_size: float = Field(gt=0, lt=1)
     validation_size: float = Field(default=0.0, ge=0, lt=1)
 
+    group_column: str | None = None
+    time_column: str | None = None
+
+    @field_validator("group_column", "time_column")
+    @classmethod
+    def validate_column_names(cls, value: str | None) -> str | None:
+        """Reject empty or whitespace-only column names."""
+        if value is None:
+            return None
+
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Split column name must not be empty.")
+
+        return value
+
     @field_validator("validation_size")
     @classmethod
     def validate_total_split_size(cls, value: float, info: Any) -> float:
-        """
-        Ensure validation and test sets do not consume the entire dataset.
-
-        The training portion is the remaining fraction:
-
-            train = 1 - test_size - validation_size
-        """
+        """Ensure training retains a non-zero portion of the dataset."""
         test_size = info.data.get("test_size")
 
         if test_size is not None and test_size + value >= 1:
@@ -215,6 +248,46 @@ class SplitSpec(BaseModel):
             )
 
         return value
+
+    @model_validator(mode="after")
+    def validate_strategy_columns(self):
+        """Require and restrict columns according to split strategy."""
+
+        if self.strategy == SplitStrategy.GROUP:
+            if self.group_column is None:
+                raise ValueError(
+                    "group_column is required for GROUP split strategy."
+                )
+
+            if self.time_column is not None:
+                raise ValueError(
+                    "time_column is only valid for TIME split strategy."
+                )
+
+        elif self.strategy == SplitStrategy.TIME:
+            if self.time_column is None:
+                raise ValueError(
+                    "time_column is required for TIME split strategy."
+                )
+
+            if self.group_column is not None:
+                raise ValueError(
+                    "group_column is only valid for GROUP split strategy."
+                )
+
+        else:
+            if self.group_column is not None:
+                raise ValueError(
+                    "group_column is only valid for GROUP split strategy."
+                )
+
+            if self.time_column is not None:
+                raise ValueError(
+                    "time_column is only valid for TIME split strategy."
+                )
+
+        return self
+
 
 
 class ModelSpec(BaseModel):

@@ -1,3 +1,4 @@
+
 from ..config import PlannerConfig
 from .factory import create_litellm_provider
 from .litellm_provider import LiteLLMProvider
@@ -20,9 +21,13 @@ def test_create_litellm_provider():
     assert provider._max_tokens == 2048
 
 
-def test_create_litellm_provider_passes_optional_values():
+def test_create_litellm_provider_passes_optional_values(monkeypatch):
+    # Prevent your actual .env API key from affecting this test
+    monkeypatch.delenv("AIFORGE_LLM_API_KEY", raising=False)
+
     config = PlannerConfig(
         model="test/model",
+        api_key=None,
     )
 
     provider = create_litellm_provider(config)

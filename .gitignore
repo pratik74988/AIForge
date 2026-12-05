@@ -44,7 +44,7 @@ venv/
 .venv/
 env/
 ENV/
-
+services/.venv-old/
 
 # =========================
 # Node / Next.js
@@ -138,3 +138,6 @@ logs/
 *.temp
 *.bak
 *.zip
+# MLflow local tracking database
+services/mlflow.db
+services/mlruns/

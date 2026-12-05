@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -3231,6 +3231,7 @@ dependencies = [
     { name = "dataset-analyzer" },
     { name = "fastapi" },
     { name = "litellm" },
+    { name = "mlflow" },
     { name = "pandas" },
     { name = "pydantic" },
     { name = "python-dotenv" },
@@ -3253,6 +3254,7 @@ requires-dist = [
     { name = "dataset-analyzer", editable = "../dataset-analyzer" },
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "litellm", specifier = ">=1.100.1" },
+    { name = "mlflow", specifier = ">=3.16.0" },
     { name = "pandas", specifier = ">=3.0.5" },
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "python-dotenv", specifier = ">=1.2.3" },
