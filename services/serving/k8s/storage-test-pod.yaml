@@ -16,4 +16,4 @@ spec:
       persistentVolumeClaim:
         claimName: aiforge-model-artifacts
   restartPolicy: Neverclear
-   
+

@@ -41,7 +41,7 @@ class KServeDeployer(ModelDeployer):
             self.api = client.CustomObjectsApi()
             self.core_api = core_v1_api or client.CoreV1Api()
 
-    
+
     def _build_resource(
         self,
         request: DeploymentRequest,

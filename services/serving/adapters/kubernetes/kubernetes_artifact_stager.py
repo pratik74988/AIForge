@@ -291,8 +291,8 @@ class KubernetesArtifactStager(ArtifactStager):
             f"Staging pod '{pod_name}' did not become ready."
         )
 
-    
-    
+
+
     def _transfer_archive(
         self,
         pod_name: str,
