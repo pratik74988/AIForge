@@ -141,3 +141,13 @@ logs/
 # MLflow local tracking database
 services/mlflow.db
 services/mlruns/
+services/aiforge.db
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# MLflow artifacts
+mlruns/
+# Local databases
