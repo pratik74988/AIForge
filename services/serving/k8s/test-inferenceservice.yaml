@@ -1,0 +1,28 @@
+
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: aiforge-test-model
+  namespace: default
+  annotations:
+    serving.kserve.io/deploymentMode: Standard
+spec:
+  predictor:
+    containers:
+      - name: kserve-container
+        image: aiforge/skops-runtime:dev
+        imagePullPolicy: IfNotPresent
+        env:
+          - name: MODEL_NAME
+            value: aiforge-test-model
+        ports:
+          - containerPort: 8080
+            protocol: TCP
+        volumeMounts:
+          - name: model-storage
+            mountPath: /mnt/models
+            subPath: aiforge-test-model
+    volumes:
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: aiforge-model-artifacts
