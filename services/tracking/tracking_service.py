@@ -27,3 +27,12 @@ class TrackingService:
             artifact_path=artifact_path,
             dst_path=dst_path,
         )
+    def list_runs(
+        self,
+        experiment_name: str = "aiforge",
+        max_results: int = 100,
+    ) -> list[TrackingResult]:
+        return self.backend.list_runs(
+            experiment_name=experiment_name,
+            max_results=max_results,
+        )

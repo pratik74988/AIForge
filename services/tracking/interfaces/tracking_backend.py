@@ -28,3 +28,11 @@ class TrackingBackend(ABC):
     ) -> Path:
         """Download an artifact and return its local path."""
         raise NotImplementedError
+    @abstractmethod
+    def list_runs(
+        self,
+        experiment_name: str = "aiforge",
+        max_results: int = 100,
+    ) -> list[TrackingResult]:
+        """List runs belonging to an experiment."""
+        raise NotImplementedError

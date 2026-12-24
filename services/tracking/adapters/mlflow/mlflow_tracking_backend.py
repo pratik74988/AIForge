@@ -302,3 +302,44 @@ class MLflowTrackingBackend(TrackingBackend):
                 )
 
         return artifacts
+    def list_runs(
+        self,
+        experiment_name: str = "aiforge",
+        max_results: int = 100,
+    ) -> list[TrackingResult]:
+        experiment = self.client.get_experiment_by_name(experiment_name)
+
+        if experiment is None:
+            return []
+
+        runs = self.client.search_runs(
+            experiment_ids=[experiment.experiment_id],
+            max_results=max_results,
+            order_by=["attributes.start_time DESC"],
+        )
+
+        return [
+            TrackingResult(
+                experiment_id=run.info.experiment_id,
+                run_id=run.info.run_id,
+                run_name=run.data.tags.get("mlflow.runName"),
+                status=run.info.status,
+                metrics=run.data.metrics,
+                artifacts=self._list_artifacts_recursive(run.info.run_id),
+                started_at=(
+                    datetime.fromtimestamp(
+                        run.info.start_time / 1000,
+                        tz=timezone.utc,
+                    )
+                    if run.info.start_time is not None else None
+                ),
+                finished_at=(
+                    datetime.fromtimestamp(
+                        run.info.end_time / 1000,
+                        tz=timezone.utc,
+                    )
+                    if run.info.end_time is not None else None
+                ),
+            )
+            for run in runs
+        ]
