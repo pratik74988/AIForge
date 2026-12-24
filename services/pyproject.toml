@@ -20,6 +20,13 @@ dependencies = [
     "python-multipart>=0.0.32",
     "python-dotenv>=1.2.3",
     "mlflow>=3.16.0",
+    "kubernetes>=37.0.3",
+    "sqlalchemy>=2.0.0",
+    "alembic>=1.14.0",
+    "psycopg[binary]>=3.2.0",
+    "pyjwt>=2.10.0",
+    "pwdlib[argon2]>=0.2.1",
+    "email-validator>=2.2.0",
 ]
 
 [tool.uv]
