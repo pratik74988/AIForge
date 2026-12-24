@@ -59,3 +59,6 @@ class PlanningContext:
     knowledge_context: KnowledgeContext = field(
         default_factory=KnowledgeContext
     )
+    attempt_number: int = 1
+    previous_spec: dict[str, Any] | None = None
+    compliance_feedback: tuple[dict[str, Any], ...] = ()

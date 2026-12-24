@@ -131,3 +131,30 @@ def test_prompt_includes_training_spec_schema():
     assert "TRAININGSPEC SCHEMA" in prompt.user
     assert '"numerical"' in prompt.user
     assert '"categorical"' in prompt.user
+
+
+def test_prompt_includes_structured_compliance_feedback_on_revision() -> None:
+    context = PlanningContext(
+        user_requirement="Predict customer churn.",
+        dataset_profile={"target": {"name": "churn", "task": "classification"}},
+        attempt_number=2,
+        previous_spec={"model": {"template": "sklearn", "algorithm": "bad_algo"}},
+        compliance_feedback=(
+            {
+                "rule_id": "UNSUPPORTED_ALGORITHM",
+                "category": "model",
+                "severity": "error",
+                "description": "Algorithm 'bad_algo' is not supported.",
+                "relevant_field": "model.algorithm",
+                "required_correction": "Choose logistic_regression or random_forest.",
+            },
+        ),
+    )
+
+    prompt = PlannerPromptBuilder().build(context)
+
+    assert "COMPLIANCE REVISION FEEDBACK (ATTEMPT 2)" in prompt.user
+    assert "UNSUPPORTED_ALGORITHM" in prompt.user
+    assert "model.algorithm" in prompt.user
+    assert '"bad_algo"' in prompt.user
+    assert "COMPLIANCE REVISION RULES" in prompt.system

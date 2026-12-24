@@ -69,8 +69,15 @@ Follow these rules:
   "standard", "minmax", "robust", "none".
 - Use only these split strategies: "random", "train_test".
 - Treat these identifiers as strict API values, not descriptive labels.
-- Choose evaluation metrics according to the user's stated priorities.
-- Explain important decisions through recommendations.
+EVALUATION RULES:
+- Choose evaluation metrics appropriate for the selected task type.
+- Choose metrics according to the user's stated priorities.
+- The evaluation.primary_metric MUST be included in evaluation.metrics.
+- The primary_metric must match one of the metric identifiers in metrics exactly.
+- Never return an empty metrics list.
+- Never select a primary_metric that is absent from metrics.
+- Ensure all evaluation fields are mutually consistent.
+- Before returning JSON, verify that primary_metric exists in metrics.
 - Produce a proposed TrainingSpec that contains only decisions required
   by the TrainingSpec schema.
 - Do not include framework-specific implementation classes in preprocessing.
@@ -197,6 +204,13 @@ Use "numeric" for numerical features, not "numerical".
 
 Before returning JSON, verify every preprocessing step's "columns"
 value against these rules.
+
+COMPLIANCE REVISION RULES:
+
+- If COMPLIANCE REVISION FEEDBACK is supplied, revise the previous
+  TrainingSpec to resolve every reported violation.
+- You cannot modify compliance rules, ignore hard violations, or
+  approve your own output.
 """
 
     def build(self, context: PlanningContext) -> PlannerPrompt:
@@ -219,6 +233,7 @@ value against these rules.
             PlannerResult.model_json_schema(),
             indent=2,
             ensure_ascii=False,
+            separators=(",", ":"),
         )
 
         user_prompt = f"""\
@@ -254,6 +269,10 @@ These lists must be derived from the DatasetProfile and must exclude the
 target column.
 """
 
+        if context.compliance_feedback or context.previous_spec is not None:
+            feedback_section = self._serialize_revision_feedback(context)
+            user_prompt = f"{user_prompt}\n{feedback_section}"
+
         return PlannerPrompt(
             system=self.SYSTEM_PROMPT,
             user=user_prompt,
@@ -279,8 +298,8 @@ target column.
 
         return json.dumps(
             data,
-            indent=2,
             ensure_ascii=False,
+            separators=(",", ":"),
             default=str,
         )
 
@@ -301,3 +320,35 @@ target column.
             lines.append(f"[{index}] {item}")
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _serialize_revision_feedback(context: PlanningContext) -> str:
+        """Serialize prior attempt spec and structured compliance feedback."""
+        previous_json = json.dumps(
+            context.previous_spec or {},
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
+        feedback_json = json.dumps(
+            list(context.compliance_feedback),
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
+
+        return f"""\
+COMPLIANCE REVISION FEEDBACK (ATTEMPT {context.attempt_number})
+---------------------------------------------------
+The previous TrainingSpec did not pass deterministic compliance validation.
+Revise the TrainingSpec to fix every error listed below while preserving
+valid ML choices. You may not bypass compliance rules or approve your own output.
+
+PREVIOUS TRAININGSPEC
+---------------------
+{previous_json}
+
+STRUCTURED VIOLATIONS
+---------------------
+{feedback_json}
+"""
