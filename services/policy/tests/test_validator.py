@@ -545,3 +545,125 @@ def test_resources_below_approval_threshold_need_no_approval():
     assert result.approved is True
     assert result.requires_human_approval is False
     assert result.warnings == []
+
+
+def test_none_memory_is_allowed():
+    spec = make_valid_spec()
+    spec.resources.memory = None
+
+    result = ComplianceValidator().validate(spec)
+
+    assert result.approved is True
+    assert result.requires_human_approval is False
+    assert result.errors == []
+    assert result.warnings == []
+
+
+def test_valid_memory_formats_are_accepted():
+    for memory in (
+        "16GiB",
+        "16GB",
+        "16G",
+        "16",
+        "8g",
+        "16gib",
+        " 8.5 GiB ",
+        ".5GB",
+        "32GB",
+    ):
+        spec = make_valid_spec()
+        spec.resources.memory = memory
+
+        result = ComplianceValidator().validate(spec)
+
+        assert result.approved is True, memory
+        assert result.requires_human_approval is False, memory
+        assert result.errors == []
+        assert result.warnings == []
+
+
+def test_memory_above_max_limit_is_rejected_for_supported_units():
+    for memory in ("65GB", "65GiB", "65G", "65", " 65.5 GB "):
+        spec = make_valid_spec()
+        spec.resources.memory = memory
+
+        result = ComplianceValidator().validate(spec)
+
+        assert result.approved is False, memory
+        assert result.requires_human_approval is False, memory
+        error_codes = {error.code for error in result.errors}
+
+        assert "MEMORY_LIMIT_EXCEEDED" in error_codes
+        assert "INVALID_MEMORY_SPECIFICATION" not in error_codes
+
+
+def test_memory_above_approval_threshold_warns_for_supported_units():
+    for memory in ("48GB", "48GiB", "48G", "48", " 48.5 GB "):
+        spec = make_valid_spec()
+        spec.resources.memory = memory
+
+        result = ComplianceValidator().validate(spec)
+
+        assert result.approved is True, memory
+        assert result.requires_human_approval is True, memory
+        assert result.errors == []
+        assert any(
+            warning.code == "MEMORY_HUMAN_APPROVAL_REQUIRED"
+            for warning in result.warnings
+        )
+
+
+def test_invalid_memory_specification_is_rejected():
+    invalid_values = (
+        "unlimited",
+        "9999TB",
+        "512MB",
+        "64GBextra",
+        "64 G B",
+        "",
+        "   ",
+        "0GB",
+        "-8GB",
+        "nan",
+        "nanGB",
+        "inf",
+        "infGB",
+        "1e999GB",
+        "1e999",
+        64,
+        65.0,
+        float("nan"),
+        float("inf"),
+        object(),
+    )
+
+    for memory in invalid_values:
+        spec = make_valid_spec()
+        spec.resources.memory = memory
+
+        result = ComplianceValidator().validate(spec)
+
+        assert result.approved is False, repr(memory)
+        assert result.requires_human_approval is False, repr(memory)
+        error_codes = {error.code for error in result.errors}
+
+        assert "INVALID_MEMORY_SPECIFICATION" in error_codes, repr(memory)
+        assert "MEMORY_LIMIT_EXCEEDED" not in error_codes, repr(memory)
+        assert "MEMORY_HUMAN_APPROVAL_REQUIRED" not in {
+            warning.code for warning in result.warnings
+        }, repr(memory)
+
+
+def test_invalid_memory_does_not_suppress_cpu_violations():
+    spec = make_valid_spec()
+    spec.resources.cpu = 17
+    spec.resources.memory = "unlimited"
+
+    result = ComplianceValidator().validate(spec)
+
+    assert result.approved is False
+    assert result.requires_human_approval is False
+    error_codes = {error.code for error in result.errors}
+
+    assert "CPU_LIMIT_EXCEEDED" in error_codes
+    assert "INVALID_MEMORY_SPECIFICATION" in error_codes

@@ -1,3 +1,5 @@
+import math
+import re
 from typing import Any
 
 from planner.models.training_spec import TrainingSpec
@@ -19,6 +21,12 @@ from policy.policies import (
     SUPPORTED_TEMPLATES,
 )
 from policy.approval_policy import requires_human_approval
+
+_MEMORY_SPEC_PATTERN = re.compile(
+    r"(?P<value>[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(?P<unit>gib|gb|g)?",
+    re.IGNORECASE,
+)
+
 
 class ComplianceValidator:
     """Deterministically validates a TrainingSpec.
@@ -312,7 +320,8 @@ class ComplianceValidator:
         resources = spec.resources
 
         cpu = self._get_resource_value(resources, "cpu")
-        memory = self._get_memory_gb(resources.memory)
+        memory_spec = getattr(resources, "memory", None)
+        memory: float | None = None
 
         if cpu is not None:
             if cpu > MAX_CPU:
@@ -336,6 +345,24 @@ class ComplianceValidator:
                         ),
                     )
                 )
+
+        if memory_spec is not None:
+            try:
+                memory = self._get_memory_gb(memory_spec)
+
+            except (TypeError, ValueError):
+                errors.append(
+                    ComplianceViolation(
+                        code="INVALID_MEMORY_SPECIFICATION",
+                        message=(
+                            f"Invalid memory specification ({memory_spec!r}). "
+                            "Use a positive, finite decimal value with an "
+                            "optional GiB, GB, or G unit (bare numbers are "
+                            "interpreted as GB)."
+                        ),
+                    )
+                )
+                memory = None
 
         if memory is not None:
             if memory > MAX_MEMORY_GB:
@@ -372,26 +399,31 @@ class ComplianceValidator:
         return list(metrics)
 
     @staticmethod
-    def _get_memory_gb(memory: str | None) -> float | None:
+    def _get_memory_gb(memory: Any) -> float | None:
+        """Return memory in GB, or None only when memory is not specified."""
         if memory is None:
             return None
 
-        value = memory.strip().lower()
+        return ComplianceValidator._parse_memory_gb(memory)
 
-        try:
-            if value.endswith("gib"):
-                return float(value[:-3].strip())
+    @staticmethod
+    def _parse_memory_gb(memory: Any) -> float:
+        """Parse a memory specification into GB; raise ValueError if invalid."""
+        if not isinstance(memory, str):
+            raise ValueError("Memory specification must be a string.")
 
-            if value.endswith("gb"):
-                return float(value[:-2].strip())
+        value = memory.strip()
+        match = _MEMORY_SPEC_PATTERN.fullmatch(value)
 
-            if value.endswith("g"):
-                return float(value[:-1].strip())
+        if match is None:
+            raise ValueError(f"Invalid memory specification: {memory!r}")
 
-            return float(value)
+        amount = float(match.group("value"))
 
-        except (TypeError, ValueError):
-            return None
+        if not math.isfinite(amount) or amount <= 0:
+            raise ValueError(f"Invalid memory specification: {memory!r}")
+
+        return amount
 
     @staticmethod
     def _get_resource_value(

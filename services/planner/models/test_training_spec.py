@@ -321,3 +321,81 @@ def test_feature_spec_defaults_to_empty_feature_type_lists():
 
     assert features.numerical == []
     assert features.categorical == []
+
+
+def test_none_memory_is_accepted() -> None:
+    """Omitting memory or passing None should remain valid."""
+    assert ResourceSpec().memory is None
+    assert ResourceSpec(memory=None).memory is None
+
+
+def test_valid_memory_formats_are_accepted() -> None:
+    """Supported units, bare numbers, case, and whitespace should validate."""
+    cases = {
+        "16GiB": "16GiB",
+        "16GB": "16GB",
+        "16G": "16G",
+        "16": "16",
+        "8g": "8g",
+        "16gib": "16gib",
+        "16gB": "16gB",
+        "8.5 GB": "8.5 GB",
+        " 16 GiB ": "16 GiB",
+        "16   GiB": "16   GiB",
+        ".5GB": ".5GB",
+        "64": "64",
+    }
+
+    for raw, expected in cases.items():
+        spec = ResourceSpec(memory=raw)
+
+        assert spec.memory == expected
+
+
+def test_invalid_memory_units_and_junk_are_rejected() -> None:
+    """Unsupported units, junk suffixes, and signs should be rejected."""
+    for value in (
+        "unlimited",
+        "9999TB",
+        "512MB",
+        "64GBextra",
+        "64 G B",
+        "16kb",
+        "GB",
+        "16 GB extra",
+        "1_000GB",
+        "+8GB",
+    ):
+        with pytest.raises(ValidationError):
+            ResourceSpec(memory=value)
+
+
+def test_empty_memory_is_rejected() -> None:
+    """Empty memory specifications should name the accepted format and units."""
+    with pytest.raises(ValidationError) as exc_info:
+        ResourceSpec(memory="   ")
+
+    assert "GiB, GB, or G" in str(exc_info.value)
+
+
+def test_non_positive_memory_is_rejected() -> None:
+    """Zero and negative memory specifications should be rejected."""
+    for value in ("0GB", "0", "0.0GiB", ".0GB", "-8GB", "-1", "-0.5G"):
+        with pytest.raises(ValidationError):
+            ResourceSpec(memory=value)
+
+
+def test_non_finite_memory_is_rejected() -> None:
+    """NaN, infinity, and overflowing values should be rejected."""
+    for value in (
+        "nan",
+        "nanGB",
+        "inf",
+        "infGB",
+        "-infGB",
+        "1e999GB",
+        "1e999",
+        "9" * 400 + "GB",
+    ):
+        with pytest.raises(ValidationError):
+            ResourceSpec(memory=value)

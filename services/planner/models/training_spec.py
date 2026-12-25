@@ -11,6 +11,8 @@ Template Registry and Pipeline Compiler.
 
 from __future__ import annotations
 
+import math
+import re
 from enum import Enum
 from typing import Any
 from pydantic import (
@@ -19,6 +21,18 @@ from pydantic import (
     Field,
     field_validator,
     model_validator,
+)
+
+_MEMORY_SPEC_PATTERN = re.compile(
+    r"(?P<value>[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(?P<unit>gib|gb|g)?",
+    re.IGNORECASE,
+)
+
+_MEMORY_FORMAT_ERROR = (
+    "Memory specification must be a positive, finite decimal value with "
+    "an optional GiB, GB, or G unit (whitespace allowed around the unit; "
+    "bare numbers are interpreted as GB), e.g. '16GB', '16 GiB', '8g', "
+    "'8.5 GB', or '8'."
 )
 
 
@@ -381,14 +395,20 @@ class ResourceSpec(BaseModel):
     @field_validator("memory")
     @classmethod
     def validate_memory(cls, value: str | None) -> str | None:
-        """Reject empty memory specifications."""
+        """Accept only positive, finite decimal memory values with supported units."""
         if value is None:
             return None
 
         value = value.strip()
+        match = _MEMORY_SPEC_PATTERN.fullmatch(value)
 
-        if not value:
-            raise ValueError("Memory specification must not be empty.")
+        if match is None:
+            raise ValueError(_MEMORY_FORMAT_ERROR)
+
+        amount = float(match.group("value"))
+
+        if not math.isfinite(amount) or amount <= 0:
+            raise ValueError(_MEMORY_FORMAT_ERROR)
 
         return value
 
