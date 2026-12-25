@@ -134,6 +134,8 @@ class ComplianceValidator:
                 )
                 continue
 
+            self._check_preprocessing_columns(spec, step, errors)
+
             if operation == "impute":
                 self._check_imputation(parameters, errors)
 
@@ -142,6 +144,76 @@ class ComplianceValidator:
 
             elif operation == "scale":
                 self._check_scaling(parameters, errors)
+
+    @staticmethod
+    def _check_preprocessing_columns(
+        spec: TrainingSpec,
+        step: Any,
+        errors: list[ComplianceViolation],
+    ) -> None:
+        """Validate a step's column selector against declared feature groups."""
+        columns = step.columns
+        operation = step.operation
+        numerical = set(spec.features.numerical)
+        categorical = set(spec.features.categorical)
+
+        def reject(message: str) -> None:
+            errors.append(
+                ComplianceViolation(
+                    code="INVALID_PREPROCESSING_COLUMNS",
+                    message=(
+                        f"Preprocessing step '{step.name}' has invalid "
+                        f"columns for '{operation}': {message}"
+                    ),
+                )
+            )
+
+        if columns is None:
+            reject("columns must be specified.")
+            return
+
+        if columns == "numeric":
+            selected_numerical, selected_categorical = numerical, set()
+        elif columns == "categorical":
+            selected_numerical, selected_categorical = set(), categorical
+        elif columns == "all":
+            selected_numerical, selected_categorical = numerical, categorical
+        elif isinstance(columns, list):
+            if not columns:
+                reject("columns must not be empty.")
+                return
+            requested = set(columns)
+            unknown = requested - numerical - categorical
+            if unknown:
+                reject(f"Unknown preprocessing columns: {sorted(unknown)}.")
+                return
+            selected_numerical = requested & numerical
+            selected_categorical = requested & categorical
+        else:
+            reject(f"Unsupported column selector: {columns!r}.")
+            return
+
+        if not selected_numerical and not selected_categorical:
+            reject("selector resolves to zero features.")
+            return
+
+        if operation == "impute":
+            if selected_numerical and selected_numerical != numerical:
+                reject("partial numerical feature selection is not supported.")
+            if selected_categorical and selected_categorical != categorical:
+                reject(
+                    "partial categorical feature selection is not supported."
+                )
+        elif operation == "encode":
+            if selected_numerical:
+                reject("encoding cannot target numerical columns.")
+            if selected_categorical != categorical:
+                reject("encoding must target all categorical features.")
+        elif operation == "scale":
+            if selected_categorical:
+                reject("scaling cannot target categorical columns.")
+            if selected_numerical != numerical:
+                reject("scaling must target all numerical features.")
 
     @staticmethod
     def _check_imputation(
@@ -174,7 +246,6 @@ class ComplianceValidator:
     ) -> None:
         supported_methods = {
             "one_hot",
-            "ordinal",
         }
 
         method = parameters.get("method")
@@ -198,6 +269,7 @@ class ComplianceValidator:
             "standard",
             "minmax",
             "robust",
+            "none",
         }
 
         method = parameters.get("method")
@@ -287,6 +359,19 @@ class ComplianceValidator:
                     code="UNSUPPORTED_SPLIT_STRATEGY",
                     message=(
                         f"Split strategy '{strategy}' is not supported."
+                    ),
+                )
+            )
+            return
+
+        task = getattr(spec.task.type, "value", spec.task.type)
+        if strategy == "stratified" and task != "classification":
+            errors.append(
+                ComplianceViolation(
+                    code="UNSUPPORTED_SPLIT_FOR_TASK",
+                    message=(
+                        "Stratified splitting is only supported for "
+                        "classification tasks."
                     ),
                 )
             )

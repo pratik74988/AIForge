@@ -1,9 +1,12 @@
+from planner.models.training_spec import SplitStrategy
+
 from policy.policies import (
     CLASSIFICATION_METRICS,
     MAX_CPU,
     MAX_MEMORY_GB,
     REGRESSION_METRICS,
     SUPPORTED_PREPROCESSING_OPERATIONS,
+    SUPPORTED_SPLIT_STRATEGIES,
     SUPPORTED_TEMPLATES,
     HUMAN_APPROVAL_CPU_THRESHOLD,
     HUMAN_APPROVAL_MEMORY_GB_THRESHOLD,
@@ -56,3 +59,8 @@ def test_human_approval_cpu_threshold():
 
 def test_human_approval_memory_threshold():
     assert HUMAN_APPROVAL_MEMORY_GB_THRESHOLD == 32
+
+
+def test_supported_split_strategies_match_contract():
+    assert SUPPORTED_SPLIT_STRATEGIES == {s.value for s in SplitStrategy}
+    assert "train_test" not in SUPPORTED_SPLIT_STRATEGIES

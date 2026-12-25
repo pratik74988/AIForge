@@ -30,7 +30,9 @@ REGRESSION_METRICS = {
 
 SUPPORTED_SPLIT_STRATEGIES = {
     "random",
-    "train_test",
+    "stratified",
+    "group",
+    "time",
 }
 
 

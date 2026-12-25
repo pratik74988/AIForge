@@ -59,7 +59,6 @@ Follow these rules:
 - Choose model.algorithm from the registered algorithms for the selected task:
   - classification: "logistic_regression", "random_forest", "svm"
   - regression: "linear_regression", "ridge", "lasso", "random_forest"
-  - clustering: "kmeans", "dbscan"
 - Never combine the framework and task into model.template.
 - Use only these preprocessing operation identifiers: "impute", "encode", "scale".
 - For "impute", parameters.strategy must be one of:
@@ -67,8 +66,16 @@ Follow these rules:
 - For "encode", parameters.method must be "one_hot".
 - For "scale", parameters.method must be one of:
   "standard", "minmax", "robust", "none".
-- Use only these split strategies: "random", "train_test".
+- Use only these split strategies: "random", "stratified", "group", "time".
+- "stratified" is only valid for classification tasks.
+- For "group", set "group_column"; for "time", set "time_column".
+  Do not set either column for "random" or "stratified".
 - Treat these identifiers as strict API values, not descriptive labels.
+- The embedded TRAININGSPEC SCHEMA describes structural types only.
+  A structurally valid value is not necessarily supported by the
+  governed workflow; the strict rules above define supported task
+  types, algorithms, split strategies, preprocessing methods, and
+  column selections.
 EVALUATION RULES:
 - Choose evaluation metrics appropriate for the selected task type.
 - Choose metrics according to the user's stated priorities.
@@ -135,7 +142,7 @@ The proposed_spec MUST use the exact AIForge TrainingSpec field names:
 {
   "spec_version": "1.0",
   "task": {
-    "type": "classification | regression | clustering",
+    "type": "classification | regression",
     "target": "target column"
   },
   "features": {
@@ -148,9 +155,11 @@ The proposed_spec MUST use the exact AIForge TrainingSpec field names:
     "steps": []
   },
   "split": {
-    "strategy": "random | train_test",
+    "strategy": "random | stratified | group | time",
     "test_size": 0.2,
-    "validation_size": 0.1
+    "validation_size": 0.1,
+    "group_column": null,
+    "time_column": null
   },
   "model": {
     "template": "template name",
@@ -194,13 +203,28 @@ The string value "categorical" is valid.
 
 The string value "all" is valid.
 
-A list of explicit column names is valid.
+A non-empty list of explicit declared column names is valid only when
+it names a complete feature group required by the operation.
 
 The string value "numerical" is INVALID. Never use it.
 
 Do not use any other string values for "columns".
 
 Use "numeric" for numerical features, not "numerical".
+
+PREPROCESSING COLUMN SELECTION RULES:
+
+- Resolve "columns" against the resolved features.numerical and
+  features.categorical lists; unknown column names are invalid.
+- "impute": select the complete numerical group ("numeric"), the
+  complete categorical group ("categorical"), or all declared feature
+  groups ("all").
+- "encode": select the complete non-empty categorical group only;
+  never target numerical columns or partial or empty groups.
+- "scale": select the complete non-empty numerical group only;
+  never target categorical columns or partial or empty groups.
+- Never use null, empty lists, or selectors that resolve to zero
+  features.
 
 Before returning JSON, verify every preprocessing step's "columns"
 value against these rules.

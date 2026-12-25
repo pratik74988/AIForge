@@ -5,18 +5,12 @@ import pytest
 from compiler.compiler import PipelineCompiler
 from execution.execution_service import ExecutionService
 from planner.models.training_spec import TrainingSpec
+from policy.compliance import check_compliance
 from policy.models.compliance_result import ComplianceResult
 
 
-@pytest.mark.parametrize(
-    ("algorithm", "hyperparameters"),
-    [
-        ("kmeans", {"n_clusters": 2, "random_state": 42, "n_init": 10}),
-        ("dbscan", {"eps": 1.0, "min_samples": 2}),
-    ],
-)
-def test_compiler_to_clustering_execution(algorithm, hyperparameters):
-    spec = TrainingSpec.model_validate({
+def _make_clustering_spec(algorithm: str, hyperparameters: dict) -> TrainingSpec:
+    return TrainingSpec.model_validate({
         "task": {
             "type": "clustering",
         },
@@ -43,6 +37,21 @@ def test_compiler_to_clustering_execution(algorithm, hyperparameters):
         },
     })
 
+
+@pytest.mark.parametrize(
+    ("algorithm", "hyperparameters"),
+    [
+        ("kmeans", {"n_clusters": 2, "random_state": 42, "n_init": 10}),
+        ("dbscan", {"eps": 1.0, "min_samples": 2}),
+    ],
+)
+def test_lower_level_compiler_to_clustering_execution(algorithm, hyperparameters):
+    """Capability-only coverage: bypasses governance with a synthetic approved
+    ComplianceResult. Clustering is rejected by policy; see
+    test_clustering_spec_is_rejected_by_governance.
+    """
+    spec = _make_clustering_spec(algorithm, hyperparameters)
+
     compliance = ComplianceResult(approved=True)
 
     compiled = PipelineCompiler().compile(spec, compliance)
@@ -62,3 +71,17 @@ def test_compiler_to_clustering_execution(algorithm, hyperparameters):
     assert run.result.fitted_pipeline is compiled.pipeline
     assert "silhouette_score" in run.result.metrics
     assert run.result.execution_time_seconds >= 0
+
+
+def test_clustering_spec_is_rejected_by_governance():
+    spec = _make_clustering_spec(
+        "kmeans", {"n_clusters": 2, "random_state": 42, "n_init": 10}
+    )
+
+    compliance = check_compliance(spec)
+
+    assert compliance.approved is False
+    assert compliance.requires_human_approval is False
+    assert any(
+        error.code == "UNSUPPORTED_TASK" for error in compliance.errors
+    )

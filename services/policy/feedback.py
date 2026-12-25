@@ -68,12 +68,19 @@ _RULE_METADATA: dict[str, tuple[str, str, str]] = {
     "INVALID_ENCODING_METHOD": (
         "preprocessing",
         "preprocessing.steps[].parameters.method",
-        "Set encoding method to one of: ['one_hot', 'ordinal'].",
+        "Set encoding method to one of: ['one_hot'].",
     ),
     "INVALID_SCALING_METHOD": (
         "preprocessing",
         "preprocessing.steps[].parameters.method",
-        "Set scaling method to one of: ['minmax', 'robust', 'standard'].",
+        "Set scaling method to one of: ['minmax', 'none', 'robust', 'standard'].",
+    ),
+    "INVALID_PREPROCESSING_COLUMNS": (
+        "preprocessing",
+        "preprocessing.steps[].columns",
+        "Set columns to 'numeric', 'categorical', 'all', or declared "
+        "feature names matching the operation's required feature group "
+        "and selecting at least one feature.",
     ),
     "INVALID_METRIC": (
         "evaluation",
@@ -96,6 +103,11 @@ _RULE_METADATA: dict[str, tuple[str, str, str]] = {
         "split",
         "split.strategy",
         f"Use a supported split strategy: {sorted(SUPPORTED_SPLIT_STRATEGIES)}.",
+    ),
+    "UNSUPPORTED_SPLIT_FOR_TASK": (
+        "split",
+        "split.strategy",
+        "Use stratified splitting only for classification tasks.",
     ),
     "MISSING_TEST_SIZE": (
         "split",

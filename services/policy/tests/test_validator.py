@@ -1,10 +1,15 @@
 from copy import deepcopy
 
+import pytest
+
 from planner.models.training_spec import (
+    SplitSpec,
+    TaskType,
     TrainingSpec,
     PreprocessingStep,
 )
 
+from policy.compliance import check_compliance
 from policy.validator import ComplianceValidator
 from policy.models.compliance_result import ComplianceViolation
 
@@ -17,7 +22,10 @@ def make_valid_spec() -> TrainingSpec:
                 "type": "classification",
                 "target": "target",
             },
-            "features": {},
+            "features": {
+                "numerical": ["age", "income"],
+                "categorical": ["city"],
+            },
             "preprocessing": {
                 "steps": [
                     {
@@ -260,6 +268,60 @@ def test_unsupported_split_strategy_is_rejected():
         for error in result.errors
     )
 
+
+@pytest.mark.parametrize(
+    ("strategy", "group_column", "time_column"),
+    [
+        ("random", None, None),
+        ("stratified", None, None),
+        ("group", "group_id", None),
+        ("time", None, "timestamp"),
+    ],
+)
+def test_supported_split_strategies_are_accepted(
+    strategy, group_column, time_column
+):
+    spec = make_valid_spec()
+    spec.split = SplitSpec(
+        strategy=strategy,
+        test_size=0.2,
+        group_column=group_column,
+        time_column=time_column,
+    )
+
+    result = check_compliance(spec)
+
+    assert result.approved is True
+    assert result.errors == []
+    assert result.requires_human_approval is False
+
+
+def test_stratified_split_rejects_regression_task():
+    spec = make_valid_spec()
+    spec.task.type = TaskType.REGRESSION
+    spec.split = SplitSpec(strategy="stratified", test_size=0.2)
+
+    result = check_compliance(spec)
+
+    assert result.approved is False
+    assert any(
+        error.code == "UNSUPPORTED_SPLIT_FOR_TASK"
+        for error in result.errors
+    )
+
+
+def test_train_test_split_strategy_is_rejected():
+    spec = make_valid_spec()
+    spec.split.strategy = "train_test"
+
+    result = check_compliance(spec)
+
+    assert result.approved is False
+    assert any(
+        error.code == "UNSUPPORTED_SPLIT_STRATEGY"
+        for error in result.errors
+    )
+
 def test_valid_imputation_strategy_is_accepted():
     spec = make_valid_spec()
 
@@ -297,7 +359,8 @@ def test_valid_encoding_method_is_accepted():
     assert result.approved is True
 
 
-def test_invalid_encoding_method_is_rejected():
+@pytest.mark.parametrize("method", ["teleport", "ordinal"])
+def test_invalid_encoding_method_is_rejected(method):
     spec = make_valid_spec()
 
     spec.preprocessing.steps[1] = PreprocessingStep(
@@ -305,7 +368,7 @@ def test_invalid_encoding_method_is_rejected():
         operation="encode",
         columns="categorical",
         parameters={
-            "method": "teleport",
+            "method": method,
         },
     )
 
@@ -318,12 +381,20 @@ def test_invalid_encoding_method_is_rejected():
     )
 
 
-def test_valid_scaling_method_is_accepted():
+@pytest.mark.parametrize("method", ["standard", "minmax", "robust", "none"])
+def test_valid_scaling_method_is_accepted(method):
     spec = make_valid_spec()
+    spec.preprocessing.steps[2] = PreprocessingStep(
+        name="numerical_scaling",
+        operation="scale",
+        columns="numeric",
+        parameters={"method": method},
+    )
 
-    result = ComplianceValidator().validate(spec)
+    result = check_compliance(spec)
 
     assert result.approved is True
+    assert result.errors == []
 
 
 def test_invalid_scaling_method_is_rejected():
@@ -345,6 +416,92 @@ def test_invalid_scaling_method_is_rejected():
         error.code == "INVALID_SCALING_METHOD"
         for error in result.errors
     )
+
+@pytest.mark.parametrize(
+    ("step_index", "columns", "numerical", "categorical"),
+    [
+        (0, None, ["age", "income"], ["city"]),
+        (0, [], ["age", "income"], ["city"]),
+        (0, "numeric", [], ["city"]),
+        (1, "categorical", ["age"], []),
+        (0, "all", [], []),
+        (0, ["unknown"], ["age", "income"], ["city"]),
+        (0, ["age"], ["age", "income"], ["city"]),
+        (1, ["city"], ["age", "income"], ["city", "occupation"]),
+        (1, "all", ["age", "income"], ["city"]),
+        (2, "all", ["age", "income"], ["city"]),
+        (1, "numeric", ["age", "income"], ["city"]),
+        (2, "categorical", ["age", "income"], ["city"]),
+    ],
+)
+def test_invalid_preprocessing_columns_are_rejected(
+    step_index, columns, numerical, categorical
+):
+    spec = make_valid_spec()
+    spec.features.numerical = numerical
+    spec.features.categorical = categorical
+    spec.preprocessing.steps[step_index].columns = columns
+
+    result = check_compliance(spec)
+
+    assert result.approved is False
+    assert any(
+        error.code == "INVALID_PREPROCESSING_COLUMNS"
+        for error in result.errors
+    )
+
+
+@pytest.mark.parametrize(
+    ("step_index", "columns", "numerical", "categorical"),
+    [
+        (0, "all", ["age", "income"], ["city"]),
+        (0, "numeric", ["age", "income"], []),
+        (1, "all", [], ["city"]),
+        (2, "all", ["age"], []),
+    ],
+)
+def test_valid_preprocessing_columns_are_accepted(
+    step_index, columns, numerical, categorical
+):
+    spec = make_valid_spec()
+    spec.features.numerical = numerical
+    spec.features.categorical = categorical
+    spec.preprocessing.steps = [spec.preprocessing.steps[step_index]]
+    spec.preprocessing.steps[0].columns = columns
+
+    result = check_compliance(spec)
+
+    assert result.approved is True
+    assert result.errors == []
+
+
+def test_clustering_spec_is_rejected_by_governance():
+    spec = TrainingSpec.model_validate(
+        {
+            "spec_version": "1.0",
+            "task": {"type": "clustering"},
+            "features": {"numerical": ["x", "y"], "categorical": []},
+            "preprocessing": {"steps": []},
+            "split": {"strategy": "random", "test_size": 0.2},
+            "model": {
+                "template": "sklearn",
+                "algorithm": "kmeans",
+                "hyperparameters": {},
+            },
+            "evaluation": {
+                "primary_metric": "silhouette_score",
+                "metrics": ["silhouette_score"],
+            },
+        }
+    )
+
+    result = check_compliance(spec)
+
+    assert result.approved is False
+    assert any(
+        error.code == "UNSUPPORTED_TASK" for error in result.errors
+    )
+
 
 def test_model_policy_is_used_for_algorithm_validation():
     spec = make_valid_spec()

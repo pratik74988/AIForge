@@ -158,3 +158,63 @@ def test_prompt_includes_structured_compliance_feedback_on_revision() -> None:
     assert "model.algorithm" in prompt.user
     assert '"bad_algo"' in prompt.user
     assert "COMPLIANCE REVISION RULES" in prompt.system
+
+
+def test_system_prompt_advertises_exact_split_strategies():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    for strategy in ("random", "stratified", "group", "time"):
+        assert strategy in prompt.system
+    assert '"random | stratified | group | time"' in prompt.system
+    assert "train_test" not in prompt.system
+
+
+def test_system_prompt_excludes_clustering():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert '"classification | regression"' in prompt.system
+    assert "clustering" not in prompt.system
+    assert "kmeans" not in prompt.system
+    assert "dbscan" not in prompt.system
+
+
+def test_system_prompt_keeps_encoding_and_scaling_options():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert '"one_hot"' in prompt.system
+    assert "ordinal" not in prompt.system
+    for method in ("standard", "minmax", "robust", "none"):
+        assert method in prompt.system
+
+
+def test_system_prompt_includes_split_companion_columns():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert '"group_column": null' in prompt.system
+    assert '"time_column": null' in prompt.system
+
+
+def test_system_prompt_clarifies_column_groups():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert "PREPROCESSING COLUMN SELECTION RULES" in prompt.system
+    assert "complete numerical group" in prompt.system
+    assert "complete non-empty categorical group" in prompt.system
+    assert "complete non-empty numerical group" in prompt.system
+    assert "Never use null, empty lists, or selectors" in prompt.system
+    assert "partial" in prompt.system
+
+
+def test_system_prompt_preserves_compliance_and_approval_rules():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert "COMPLIANCE REVISION RULES" in prompt.system
+    assert "approve your own output" in prompt.system
+    assert '"requires_approval": true' in prompt.system
+
+
+def test_system_prompt_distinguishes_schema_from_governed_support():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert "TRAININGSPEC SCHEMA describes structural types only" in prompt.system
+    assert "governed workflow" in prompt.system
