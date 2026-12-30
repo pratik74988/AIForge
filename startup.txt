@@ -1,7 +1,7 @@
-AIForge - Windows startup notes
-===============================
+AIForge - Windows startup & first-time onboarding
+=================================================
 
-Quick start (recommended, from repository root):
+QUICK START (already set up, from repository root)
   .\start.ps1     start/reuse PostgreSQL (Docker Compose), run alembic upgrade head
                   against PostgreSQL, start one FastAPI instance from services/
                   (0.0.0.0:8000) and Vite frontend (5173), manage Kubernetes
@@ -10,16 +10,90 @@ Quick start (recommended, from repository root):
   .\status.ps1    read-only status: containers, Alembic, endpoints, ports, K8s
   .\stop.ps1      stop only AIForge-managed processes and stop PostgreSQL
 
-URLs:
-  Frontend  http://127.0.0.1:5173
-  API       http://127.0.0.1:8000/docs
-  Health    http://127.0.0.1:8000/api/health
+  URLs:
+    Frontend  http://127.0.0.1:5173
+    API       http://127.0.0.1:8000/docs
+    Health    http://127.0.0.1:8000/api/health
 
-Options:
-  start.ps1 -SkipMigrations -SkipFrontend -SkipK8sPortForwards -TimeoutSec 90
-  stop.ps1  -KeepPostgres
+  Options:
+    start.ps1 -SkipMigrations -SkipFrontend -SkipK8sPortForwards -TimeoutSec 90
+    stop.ps1  -KeepPostgres
 
-Manual startup (alternative, separate terminals):
+
+NEW CLONE - COMPLETE SETUP (Windows)
+------------------------------------
+
+1. Install prerequisites (once):
+   - Python 3.12+, uv, Node.js + npm, Git
+   - Docker Desktop (Compose required for PostgreSQL; enable its Kubernetes
+     only for KServe / Prometheus / Grafana)
+   - An LLM API key for a LiteLLM-supported provider (Groq, OpenRouter, Gemini,
+     etc.) - required for /api/pipeline/plan; profiling and training work without it
+   - For the full stack: cert-manager and KServe installed in local Kubernetes
+     (not installed by this repository)
+
+2. Clone and configure .env:
+   git clone https://github.com/pratik74988/AIForge.git
+   cd AIForge
+   Copy-Item .env.example .env
+
+   Edit .env (never commit it):
+   - set AIFORGE_LLM_MODEL and AIFORGE_LLM_API_KEY
+   - replace the placeholder AIFORGE_JWT_SECRET
+   - leave POSTGRES_* at defaults unless a different port is needed
+   - keep AIFORGE_MLFLOW_TRACKING_URI=sqlite:///./mlflow.db (relative to services/)
+
+3. Prepare local environments (start.ps1 never installs dependencies):
+   cd services
+   uv sync          # creates services/.venv with local editable packages
+   cd ../frontend
+   npm ci           # creates frontend/node_modules
+
+4. Start Docker Desktop and wait until the engine is ready.
+
+5. One-time Kubernetes prep (full stack only; skip for a core-only trial):
+   a) Apply checked-in manifests and the model-artifacts PVC:
+      kubectl apply -f platform/monitoring/k8s/namespace.yaml
+      kubectl apply -f platform/monitoring/k8s/
+      kubectl apply -f services/serving/k8s/model-artifacts-pvc.yaml
+
+   b) Two resources a fresh clone is missing (checkout caveats):
+      - grafana-secret.yaml is gitignored, so create Secret "grafana-admin" in
+        namespace "monitoring" with keys "admin-user" and "admin-password"
+        (use your own local dev credentials).
+      - No "grafana-dashboards" ConfigMap is checked in, but
+        grafana-deployment.yaml mounts it. Create it from
+        platform/monitoring/grafana/dashboards/aiforge-serving-ops.json:
+        kubectl -n monitoring create configmap grafana-dashboards
+          --from-file=aiforge-serving-ops.json=platform/monitoring/grafana/dashboards/aiforge-serving-ops.json
+      Grafana will not start without both.
+
+   c) Build the KServe skops runtime image (aiforge/skops-runtime:dev).
+      Build context must be "services" because the Dockerfile COPYs serving/...:
+      docker build -f services/serving/runtime/Dockerfile -t aiforge/skops-runtime:dev services
+
+6. Start the stack (from repository root):
+   .\start.ps1                          # full stack
+   .\start.ps1 -SkipK8sPortForwards     # core workflow without Kubernetes
+
+   start.ps1: PostgreSQL -> healthy -> alembic upgrade head ->
+              optional MLflow server -> K8s port-forwards ->
+              one FastAPI (services/, 0.0.0.0:8000) -> Vite (5173) -> readiness.
+   Managed PIDs/logs: .aiforge/pids.json, .aiforge/logs/
+
+7. First use in the browser:
+   - Open http://127.0.0.1:5173 and Register (no seed accounts exist), then log in.
+   - Upload a CSV (samples/churn.csv is included), optionally set the target
+     column, and inspect the dataset profile.
+   - Enter an ML goal -> Plan (needs LLM key) -> Validate compliance ->
+     Approve & Compile -> Train.
+   - View MLflow experiments, metrics and artifacts (services/mlflow.db and
+     services/mlruns/), register models and assign aliases.
+   - Full stack only: deploy a model to KServe (PVC aiforge-model-artifacts)
+     and view monitoring via /api/monitoring/*, Prometheus 9090, Grafana 3000.
+
+
+MANUAL STARTUP (alternative, separate terminals)
   docker compose up -d --no-rebuild postgres
   cd services
   .\.venv\Scripts\alembic.exe upgrade head
@@ -29,15 +103,18 @@ Manual startup (alternative, separate terminals):
   (optional) kubectl -n monitoring port-forward svc/prometheus 9090:9090
   (optional) kubectl -n monitoring port-forward svc/grafana 3000:3000
 
-Prerequisites:
-  - Docker Desktop running (Kubernetes enabled for Prometheus/Grafana/KServe)
-  - .env present (copy from .env.example; configure LLM key and JWT secret)
-  - services/.venv and frontend/node_modules prepared (scripts do not install deps)
-  - Existing K8s resources: monitoring namespace, PVC aiforge-model-artifacts,
-    KServe InferenceServices and aiforge/skops-runtime:dev image
 
-Safety:
-  - Managed PIDs and logs: .aiforge/pids.json, .aiforge/logs/
-  - Never runs docker compose down -v, kubectl delete/apply, or Alembic downgrade
+SAFETY & GOTCHAS
+  - Backend uses flat imports: always run Uvicorn/Alembic with services/ as CWD,
+    never "uvicorn services.api.main:app" from the repository root.
+  - start.ps1 refuses to start if port 8000, 5173 or 5000 is held by an
+    unmanaged process; run .\status.ps1 to see port owners.
+  - AIFORGE_MLFLOW_TRACKING_URI=sqlite:///./mlflow.db is relative to services/;
+    http://127.0.0.1:5000 makes start.ps1 launch MLflow against the same
+    services/mlflow.db and services/mlruns.
+  - Compliance warnings set requires_human_approval and block compilation and
+    training even with user_approved=true; there is no authorized override.
+    Clustering is rejected by policy.
+  - Never runs docker compose down -v, kubectl delete/apply, or Alembic downgrade.
   - Preserves aiforge_postgres_data, services/mlflow.db, services/mlruns, PVCs
-    and deployed models; never prints environment variable values or secrets
+    and deployed models; never prints environment variable values or secrets.

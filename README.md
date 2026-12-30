@@ -157,7 +157,7 @@ URLs after startup:
 
 `start.ps1` options: `-SkipMigrations`, `-SkipFrontend`, `-SkipK8sPortForwards`, `-TimeoutSec <seconds>`. `stop.ps1` options: `-KeepPostgres`, `-TimeoutSec <seconds>`.
 
-The scripts track only processes they launch in `.aiforge/pids.json` (logs in `.aiforge/logs/`). They never run `docker compose down -v`, `kubectl delete`, `kubectl apply`, downgrades, or dependency installs; PostgreSQL data, MLflow data, PVCs and active KServe deployments are preserved. See `startup.txt` for a short quick-reference.
+The scripts track only processes they launch in `.aiforge/pids.json` (logs in `.aiforge/logs/`). They never run `docker compose down -v`, `kubectl delete`, `kubectl apply`, downgrades, or dependency installs; PostgreSQL data, MLflow data, PVCs and active KServe deployments are preserved. See `startup.txt` for the full Windows onboarding and startup reference.
 
 ### 4. Manual startup (alternative)
 
