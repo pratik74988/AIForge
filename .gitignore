@@ -151,3 +151,12 @@ services/aiforge.db
 # MLflow artifacts
 mlruns/
 # Local databases
+
+# =========================
+# Local agent tooling and planning docs
+# =========================
+
+.opencode/
+AGENTS.md
+opencode.json
+OBSERVABILITY_IMPLEMENTATION_ROADMAP.md
