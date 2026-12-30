@@ -1,0 +1,43 @@
+AIForge - Windows startup notes
+===============================
+
+Quick start (recommended, from repository root):
+  .\start.ps1     start/reuse PostgreSQL (Docker Compose), run alembic upgrade head
+                  against PostgreSQL, start one FastAPI instance from services/
+                  (0.0.0.0:8000) and Vite frontend (5173), manage Kubernetes
+                  port-forwards (Prometheus 9090, Grafana 3000), and start an
+                  MLflow server (5000) only when the tracking URI requires HTTP.
+  .\status.ps1    read-only status: containers, Alembic, endpoints, ports, K8s
+  .\stop.ps1      stop only AIForge-managed processes and stop PostgreSQL
+
+URLs:
+  Frontend  http://127.0.0.1:5173
+  API       http://127.0.0.1:8000/docs
+  Health    http://127.0.0.1:8000/api/health
+
+Options:
+  start.ps1 -SkipMigrations -SkipFrontend -SkipK8sPortForwards -TimeoutSec 90
+  stop.ps1  -KeepPostgres
+
+Manual startup (alternative, separate terminals):
+  docker compose up -d --no-rebuild postgres
+  cd services
+  .\.venv\Scripts\alembic.exe upgrade head
+  .\.venv\Scripts\uvicorn.exe api.main:app --host 0.0.0.0 --port 8000 --reload
+  cd frontend
+  npm run dev
+  (optional) kubectl -n monitoring port-forward svc/prometheus 9090:9090
+  (optional) kubectl -n monitoring port-forward svc/grafana 3000:3000
+
+Prerequisites:
+  - Docker Desktop running (Kubernetes enabled for Prometheus/Grafana/KServe)
+  - .env present (copy from .env.example; configure LLM key and JWT secret)
+  - services/.venv and frontend/node_modules prepared (scripts do not install deps)
+  - Existing K8s resources: monitoring namespace, PVC aiforge-model-artifacts,
+    KServe InferenceServices and aiforge/skops-runtime:dev image
+
+Safety:
+  - Managed PIDs and logs: .aiforge/pids.json, .aiforge/logs/
+  - Never runs docker compose down -v, kubectl delete/apply, or Alembic downgrade
+  - Preserves aiforge_postgres_data, services/mlflow.db, services/mlruns, PVCs
+    and deployed models; never prints environment variable values or secrets

@@ -138,6 +138,7 @@ logs/
 *.temp
 *.bak
 *.zip
+.aiforge/
 # MLflow local tracking database
 services/mlflow.db
 services/mlruns/
