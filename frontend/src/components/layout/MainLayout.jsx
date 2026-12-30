@@ -3,6 +3,10 @@ import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
 
 const PAGE_HEADERS = {
+  dashboard: {
+    title: "Project workspace",
+    subtitle: "Overview of training runs, registered models, deployments, and monitoring readiness.",
+  },
   overview: {
     title: "Build your ML pipeline",
     subtitle: "From raw data to a validated, compiled, trained, and deployed ML pipeline.",
@@ -24,6 +28,8 @@ const PAGE_HEADERS = {
 export function MainLayout({
   view,
   user,
+  activeProject,
+  onSwitchProject,
   onLogout,
   onNavigate,
   steps,
@@ -32,25 +38,33 @@ export function MainLayout({
   onClearError,
   children,
 }) {
-  const heading = PAGE_HEADERS[view] || PAGE_HEADERS.overview;
+  const heading = PAGE_HEADERS[view] || PAGE_HEADERS.dashboard;
 
   return (
     <div className="app-shell">
       <Sidebar
         view={view}
         onNavigate={onNavigate}
+        onSwitchProject={onSwitchProject}
         steps={steps}
         statusText={sidebarStatusText}
       />
 
       <main className="main-content">
-        <Header view={view} user={user} onLogout={onLogout} />
+        <Header
+          view={view}
+          user={user}
+          activeProject={activeProject}
+          onSwitchProject={onSwitchProject}
+          onLogout={onLogout}
+        />
 
         <div className="page-content">
           <div className="page-intro">
             <div>
               <div className="eyebrow">
-                <CircleDot size={12} /> INTELLIGENT ML WORKFLOW
+                <CircleDot size={12} />{" "}
+                {activeProject ? activeProject.name.toUpperCase() : "INTELLIGENT ML WORKFLOW"}
               </div>
               <h1>{heading.title}</h1>
               <p>{heading.subtitle}</p>

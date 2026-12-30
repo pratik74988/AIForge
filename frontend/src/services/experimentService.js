@@ -1,9 +1,11 @@
 import { API_BASE_URL, apiRequest, buildAuthHeaders } from "./api";
 
-export function listExperimentRuns(experimentName = "aiforge") {
-  return apiRequest(
-    `/api/experiments/runs?experiment_name=${encodeURIComponent(experimentName)}`
-  );
+export function listExperimentRuns(experimentName = "aiforge", projectId = null) {
+  const params = new URLSearchParams({ experiment_name: experimentName });
+  if (projectId) {
+    params.set("project_id", projectId);
+  }
+  return apiRequest(`/api/experiments/runs?${params.toString()}`);
 }
 
 export function getExperimentRun(runId) {

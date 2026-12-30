@@ -64,9 +64,11 @@ export async function apiRequest(path, options = {}) {
     throw new Error(
       typeof detail === "string"
         ? detail
-        : Array.isArray(detail)
-          ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
-          : "Request failed"
+        : detail && typeof detail === "object" && typeof detail.message === "string"
+          ? detail.message
+          : Array.isArray(detail)
+            ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
+            : "Request failed"
     );
   }
   return body;

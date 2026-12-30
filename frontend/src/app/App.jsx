@@ -1,14 +1,16 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Cpu, Database, Play, ShieldCheck, Sparkles } from "lucide-react";
 import { LoadingState } from "../components/common/LoadingState";
 import { MainLayout } from "../components/layout/MainLayout";
 import { Login } from "../features/auth/Login";
 import { Register } from "../features/auth/Register";
+import { ProjectList } from "../features/projects/ProjectList";
 import { useAuth } from "../hooks/useAuth";
 import {
   TERMINAL_DEPLOYMENT_STATUSES,
   useDeploymentPolling,
 } from "../hooks/useDeploymentPolling";
+import { useProjects } from "../hooks/useProjects";
 import { API_BASE_URL } from "../services/api";
 import {
   deleteDeployment,
@@ -32,6 +34,18 @@ import { AppRoutes } from "./AppRoutes";
 export default function App() {
   const { user, initializing, isAuthenticated, login, register, logout } =
     useAuth();
+  const {
+    projects,
+    activeProject,
+    dashboard,
+    loadingProjects,
+    loadProjects,
+    loadDashboard,
+    createProject,
+    openProject,
+    setActiveProject,
+    resetProjects,
+  } = useProjects();
   const [authMode, setAuthMode] = useState("login");
   const [file, setFile] = useState(null);
   const [target, setTarget] = useState("");
@@ -55,7 +69,13 @@ export default function App() {
   const [activeStep, setActiveStep] = useState(0);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [view, setView] = useState("overview");
+  const [view, setView] = useState("dashboard");
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      loadProjects().catch(() => {});
+    }
+  }, [isAuthenticated, loadProjects]);
 
   const handleDeploymentPollUpdate = useCallback((updated) => {
     setDeploymentInfo(updated);
@@ -208,14 +228,14 @@ export default function App() {
     });
   }
 
-  async function loadRuns() {
-    const result = await listExperimentRuns(experimentName);
+  async function loadRuns(projectIdOverride = activeProject?.id) {
+    const result = await listExperimentRuns(experimentName, projectIdOverride);
     setRuns(result.runs || []);
     return result.runs || [];
   }
 
-  async function loadModels() {
-    const result = await listRegisteredModels();
+  async function loadModels(projectIdOverride = activeProject?.id) {
+    const result = await listRegisteredModels(projectIdOverride);
     setModels(result.models || []);
     return result.models || [];
   }
@@ -228,10 +248,14 @@ export default function App() {
         spec: plan.proposed_spec,
         userApproved: true,
         experimentName,
+        projectId: activeProject?.id || null,
       });
       setTrainingResult(result);
       setActiveStep(5);
       await loadRuns();
+      if (activeProject?.id) {
+        await loadDashboard(activeProject.id);
+      }
     });
   }
 
@@ -334,11 +358,49 @@ export default function App() {
 
   function handleNavigate(nextView) {
     setView(nextView);
-    if (nextView === "experiments") {
-      runAction("refresh-runs", loadRuns);
+    if (nextView === "dashboard" && activeProject?.id) {
+      runAction("refresh-dashboard", () => loadDashboard(activeProject.id));
+    } else if (nextView === "experiments") {
+      runAction("refresh-runs", () => loadRuns());
     } else if (nextView === "models") {
-      runAction("refresh-models", loadModels);
+      runAction("refresh-models", () => loadModels());
     }
+  }
+
+  function handleOpenProject(project) {
+    return runAction("open-project", async () => {
+      setFile(null);
+      setProfile(null);
+      resetDownstream();
+      setRuns([]);
+      setModels([]);
+      await openProject(project);
+      setView("dashboard");
+    });
+  }
+
+  function handleSwitchProject() {
+    setActiveProject(null);
+    setView("dashboard");
+    loadProjects().catch(() => {});
+  }
+
+  function handleDeleteProjectDeployment(deploymentName, namespace) {
+    return runAction("delete-deployment", async () => {
+      await deleteDeployment(deploymentName, namespace);
+      if (activeProject?.id) {
+        await loadDashboard(activeProject.id);
+      }
+    });
+  }
+
+  function handleInspectProjectRun(runId) {
+    setView("experiments");
+    return runAction("run-details", async () => {
+      await loadRuns();
+      const result = await getExperimentRun(runId);
+      setSelectedRun(result);
+    });
   }
 
   function handleOpenRun(runId) {
@@ -352,10 +414,11 @@ export default function App() {
     setFile(null);
     setProfile(null);
     resetDownstream();
+    resetProjects();
     setRuns([]);
     setModels([]);
     setError("");
-    setView("overview");
+    setView("dashboard");
     await logout();
   }
 
@@ -383,6 +446,20 @@ export default function App() {
     );
   }
 
+  if (!activeProject) {
+    return (
+      <ProjectList
+        user={user}
+        projects={projects}
+        loading={loadingProjects}
+        onCreateProject={createProject}
+        onOpenProject={handleOpenProject}
+        onRefresh={() => loadProjects().catch(() => {})}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   const steps = [
     { label: "Dataset", icon: Database, done: !!profile },
     { label: "Planning", icon: Sparkles, done: !!plan },
@@ -395,6 +472,8 @@ export default function App() {
     <MainLayout
       view={view}
       user={user}
+      activeProject={activeProject}
+      onSwitchProject={handleSwitchProject}
       onLogout={handleLogout}
       onNavigate={handleNavigate}
       steps={steps}
@@ -406,6 +485,8 @@ export default function App() {
     >
       <AppRoutes
         view={view}
+        activeProject={activeProject}
+        dashboard={dashboard}
         steps={steps}
         activeStep={activeStep}
         file={file}
@@ -441,9 +522,15 @@ export default function App() {
         onCheckDeployment={handleCheckDeployment}
         onCopyEndpoint={handleCopyEndpoint}
         onViewExperiments={() => handleNavigate("experiments")}
-        onRefreshRuns={() => runAction("refresh-runs", loadRuns)}
+        onRefreshRuns={() => runAction("refresh-runs", () => loadRuns())}
         onOpenRun={handleOpenRun}
-        onRefreshModels={() => runAction("refresh-models", loadModels)}
+        onRefreshModels={() => runAction("refresh-models", () => loadModels())}
+        onRefreshDashboard={() =>
+          runAction("refresh-dashboard", () => loadDashboard(activeProject.id))
+        }
+        onStartPipeline={() => setView("overview")}
+        onDeleteDeployment={handleDeleteProjectDeployment}
+        onInspectProjectRun={handleInspectProjectRun}
       />
     </MainLayout>
   );

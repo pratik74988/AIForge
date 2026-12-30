@@ -1,15 +1,24 @@
 import {
   Check,
   FlaskConical,
+  FolderOpen,
   Gauge,
   GitBranch,
   Layers,
+  LayoutDashboard,
   Workflow,
 } from "lucide-react";
 
-export function Sidebar({ view, onNavigate, steps, statusText }) {
+export function Sidebar({
+  view,
+  onNavigate,
+  onSwitchProject,
+  steps,
+  statusText,
+}) {
   const navItems = [
-    { id: "overview", label: "Overview", icon: Gauge },
+    { id: "dashboard", label: "Project dashboard", icon: LayoutDashboard },
+    { id: "overview", label: "Pipeline studio", icon: Gauge },
     { id: "artifacts", label: "Pipeline artifacts", icon: GitBranch },
     { id: "experiments", label: "Experiment history", icon: FlaskConical },
     { id: "models", label: "Model registry", icon: Layers },
@@ -28,6 +37,17 @@ export function Sidebar({ view, onNavigate, steps, statusText }) {
           <small>ML WORKFLOW STUDIO</small>
         </div>
       </div>
+
+      {onSwitchProject && (
+        <button
+          type="button"
+          className="nav-item"
+          onClick={onSwitchProject}
+          style={{ marginBottom: 14 }}
+        >
+          <FolderOpen size={17} /> All projects
+        </button>
+      )}
 
       <div className="workspace-label">WORKSPACE</div>
       {navItems.map((item) => {

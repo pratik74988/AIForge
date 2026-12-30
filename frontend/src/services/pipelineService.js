@@ -44,12 +44,16 @@ export function trainPipeline({
   spec,
   userApproved = true,
   experimentName = "aiforge",
+  projectId = null,
 }) {
   const form = new FormData();
   form.append("file", file);
   form.append("spec", JSON.stringify(spec));
   form.append("user_approved", userApproved ? "true" : "false");
   form.append("experiment_name", experimentName);
+  if (projectId) {
+    form.append("project_id", projectId);
+  }
 
   return apiRequest("/api/pipeline/train", {
     method: "POST",

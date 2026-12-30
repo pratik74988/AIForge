@@ -2,20 +2,35 @@ import { ChevronRight, LogOut } from "lucide-react";
 import { Button } from "../common/Button";
 
 const VIEW_LABELS = {
-  overview: "Pipeline overview",
+  dashboard: "Project dashboard",
+  overview: "Pipeline studio",
   artifacts: "Artifacts",
   experiments: "Experiment history",
   models: "Model registry",
 };
 
-export function Header({ view, user, onLogout }) {
+export function Header({ view, user, activeProject, onSwitchProject, onLogout }) {
   const initials = user?.email ? user.email.slice(0, 2).toUpperCase() : "AF";
 
   return (
     <header className="topbar">
       <div className="breadcrumb">
-        Workspace <ChevronRight size={14} />{" "}
-        <strong>{VIEW_LABELS[view] || "Pipeline overview"}</strong>
+        <button
+          type="button"
+          className="link-button"
+          style={{ color: "#85899c", fontWeight: 500 }}
+          onClick={onSwitchProject}
+        >
+          Projects
+        </button>
+        {activeProject && (
+          <>
+            <ChevronRight size={14} />
+            <span>{activeProject.name}</span>
+          </>
+        )}
+        <ChevronRight size={14} />
+        <strong>{VIEW_LABELS[view] || "Project dashboard"}</strong>
       </div>
       <div className="topbar-right">
         <span className="environment">
@@ -34,4 +49,3 @@ export function Header({ view, user, onLogout }) {
     </header>
   );
 }
-

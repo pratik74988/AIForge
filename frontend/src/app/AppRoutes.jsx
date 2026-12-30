@@ -19,9 +19,12 @@ import { TrainingResults } from "../components/workflow/TrainingResults";
 import { WorkflowStrip } from "../components/workflow/WorkflowStrip";
 import { ExperimentHistory } from "../features/experiments/ExperimentHistory";
 import { ModelList } from "../features/models/ModelList";
+import { ProjectDashboard } from "../features/projects/ProjectDashboard";
 
 export function AppRoutes({
   view,
+  activeProject,
+  dashboard,
   steps,
   activeStep,
   file,
@@ -60,7 +63,25 @@ export function AppRoutes({
   onRefreshRuns,
   onOpenRun,
   onRefreshModels,
+  onRefreshDashboard,
+  onStartPipeline,
+  onDeleteDeployment,
+  onInspectProjectRun,
 }) {
+  if (view === "dashboard") {
+    return (
+      <ProjectDashboard
+        project={activeProject}
+        dashboard={dashboard}
+        busy={busy}
+        onRefreshDashboard={onRefreshDashboard}
+        onStartPipeline={onStartPipeline}
+        onDeleteDeployment={onDeleteDeployment}
+        onInspectRun={onInspectProjectRun}
+      />
+    );
+  }
+
   if (view === "artifacts") {
     const artifacts = [
       ["DatasetProfile", profile],

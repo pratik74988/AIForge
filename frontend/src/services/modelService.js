@@ -12,6 +12,9 @@ export function registerModel({ runId, modelName, description }) {
   });
 }
 
-export function listRegisteredModels() {
-  return apiRequest("/api/models");
+export function listRegisteredModels(projectId = null) {
+  const query = projectId
+    ? `?project_id=${encodeURIComponent(projectId)}`
+    : "";
+  return apiRequest(`/api/models${query}`);
 }
