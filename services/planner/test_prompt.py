@@ -218,3 +218,33 @@ def test_system_prompt_distinguishes_schema_from_governed_support():
 
     assert "TRAININGSPEC SCHEMA describes structural types only" in prompt.system
     assert "governed workflow" in prompt.system
+
+
+def test_system_prompt_restricts_recommendation_types():
+    prompt = PlannerPromptBuilder().build(make_context())
+
+    assert (
+        '["preprocessing", "model", "evaluation", "split", "features", "resources"]'
+        in prompt.system
+    )
+    assert '"task" is NOT a valid recommendation type' in prompt.system
+    assert '"model" recommendation' in prompt.system
+    assert 'recommendations[].type enum is' in prompt.system
+
+
+def test_prompt_includes_validation_feedback_on_retry() -> None:
+    context = PlanningContext(
+        user_requirement="Predict churn.",
+        dataset_profile={"target": {"name": "churn"}},
+        validation_feedback=(
+            "recommendations.1.type: "
+            "Input should be 'preprocessing', 'model', 'evaluation', "
+            "'split', 'features' or 'resources'"
+        ),
+    )
+
+    prompt = PlannerPromptBuilder().build(context)
+
+    assert "PLANNER OUTPUT VALIDATION FEEDBACK" in prompt.user
+    assert "recommendations.1.type" in prompt.user
+    assert '"task" is NOT a valid recommendation type' in prompt.user

@@ -62,3 +62,4 @@ class PlanningContext:
     attempt_number: int = 1
     previous_spec: dict[str, Any] | None = None
     compliance_feedback: tuple[dict[str, Any], ...] = ()
+    validation_feedback: str | None = None

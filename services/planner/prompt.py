@@ -76,6 +76,8 @@ Follow these rules:
   governed workflow; the strict rules above define supported task
   types, algorithms, split strategies, preprocessing methods, and
   column selections.
+- The embedded PlannerResult schema's recommendations[].type enum is
+  strict: only the six recommendation types listed below are valid.
 EVALUATION RULES:
 - Choose evaluation metrics appropriate for the selected task type.
 - Choose metrics according to the user's stated priorities.
@@ -123,12 +125,28 @@ The root JSON object MUST contain exactly these fields:
 Each recommendation MUST contain exactly these fields:
 
 {
-  "type": "preprocessing | model | evaluation | split | features | resources",
+  "type": "model",
   "title": "short title",
   "reasoning": "why this decision is appropriate",
   "decision": "the actual decision",
   "requires_approval": true
 }
+
+RECOMMENDATION TYPE RULES:
+
+- "type" MUST be exactly one of these six strings:
+  ["preprocessing", "model", "evaluation", "split", "features", "resources"]
+- "task" is NOT a valid recommendation type. Never use "task",
+  "classification", "regression", or any other value for
+  recommendations[].type.
+- Express task-level decisions (classification vs. regression, algorithm
+  selection, and hyperparameters) as a "model" recommendation and in
+  proposed_spec.task / proposed_spec.model.
+- Use "preprocessing" for preprocessing steps, "evaluation" for metrics,
+  "split" for splitting decisions, "features" for feature selection,
+  and "resources" for compute settings.
+- Before returning JSON, verify every recommendations[].type against
+  the six allowed values above.
 
 Do NOT use:
 - category
@@ -297,6 +315,12 @@ target column.
             feedback_section = self._serialize_revision_feedback(context)
             user_prompt = f"{user_prompt}\n{feedback_section}"
 
+        if context.validation_feedback:
+            validation_section = self._serialize_validation_feedback(
+                context.validation_feedback
+            )
+            user_prompt = f"{user_prompt}\n{validation_section}"
+
         return PlannerPrompt(
             system=self.SYSTEM_PROMPT,
             user=user_prompt,
@@ -344,6 +368,25 @@ target column.
             lines.append(f"[{index}] {item}")
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _serialize_validation_feedback(validation_feedback: str) -> str:
+        """Serialize structured-output validation feedback for a retry."""
+        return f"""\
+PLANNER OUTPUT VALIDATION FEEDBACK
+----------------------------------
+The previous response failed PlannerResult validation. Revise the output
+to fix every reported error while preserving valid ML decisions.
+
+The recommendations[].type field is strictly limited to:
+["preprocessing", "model", "evaluation", "split", "features", "resources"].
+"task" is NOT a valid recommendation type; describe task-level decisions
+in a "model" recommendation and in proposed_spec.task.
+
+VALIDATION ERRORS
+-----------------
+{validation_feedback}
+"""
 
     @staticmethod
     def _serialize_revision_feedback(context: PlanningContext) -> str:

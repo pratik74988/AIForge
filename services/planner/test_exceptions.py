@@ -43,4 +43,27 @@ def test_exception_messages_are_preserved() -> None:
     error = LLMResponseError("response was not valid JSON")
 
     assert str(error) == "response was not valid JSON"
+
+
+def test_validation_error_detects_invalid_recommendation_type() -> None:
+    """Structured Pydantic errors identify invalid recommendation types."""
+    enum_error = PlannerValidationError(
+        "invalid recommendation type",
+        validation_errors=(
+            {
+                "type": "enum",
+                "loc": ("recommendations", 1, "type"),
+                "msg": "Input should be 'preprocessing', 'model', ...",
+            },
+        ),
+    )
+    other_error = PlannerValidationError(
+        "invalid spec",
+        validation_errors=(
+            {"type": "missing", "loc": ("proposed_spec", "model")},
+        ),
+    )
+
+    assert enum_error.is_invalid_recommendation_type is True
+    assert other_error.is_invalid_recommendation_type is False
     

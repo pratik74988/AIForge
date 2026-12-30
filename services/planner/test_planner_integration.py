@@ -115,3 +115,29 @@ def test_planner_end_to_end_with_mocked_provider():
     assert result.requires_approval is True
 
     provider.generate.assert_called_once()
+
+
+def test_planner_recovers_from_invalid_task_recommendation_type():
+    invalid_response = make_llm_response()
+    invalid_response["recommendations"].append(
+        {
+            "type": "task",
+            "title": "Choose classification",
+            "reasoning": "The user wants to predict churn.",
+            "decision": "Use a classification task.",
+            "requires_approval": True,
+        }
+    )
+
+    provider = Mock()
+    provider.generate.side_effect = [invalid_response, make_llm_response()]
+
+    planner = Planner(LLMService(provider))
+    result = planner.plan(make_context())
+
+    assert provider.generate.call_count == 2
+    assert len(result.recommendations) == 1
+    assert result.recommendations[0].type == "evaluation"
+    assert result.recommendations[0].title == "Prioritize recall"
+    assert result.proposed_spec.evaluation.primary_metric == "recall"
+    assert "recommendations.1.type" in provider.generate.call_args_list[1].args[0].user

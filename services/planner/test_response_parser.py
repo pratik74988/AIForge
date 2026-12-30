@@ -122,6 +122,48 @@ def test_unknown_fields_are_rejected() -> None:
         parser.parse(response)
 
 
+def test_invalid_recommendation_type_is_rejected_with_structured_error() -> None:
+    """An unsupported recommendation type must fail with enum error details."""
+    parser = PlannerResponseParser()
+
+    response = make_valid_response()
+    response["recommendations"] = [
+        {
+            "type": "model",
+            "title": "Choose logistic regression",
+            "reasoning": "The target is binary.",
+            "decision": "Use logistic_regression.",
+        },
+        {
+            "type": "task",
+            "title": "Select classification task",
+            "reasoning": "The target column is categorical.",
+            "decision": "Use classification.",
+        },
+    ]
+
+    with pytest.raises(
+        PlannerValidationError,
+        match="recommendations.1.type",
+    ) as exc_info:
+        parser.parse(response)
+
+    assert exc_info.value.is_invalid_recommendation_type is True
+
+
+def test_other_validation_errors_are_not_classified_as_recommendation_type() -> None:
+    """Only recommendations[].type enum failures flag recommendation retries."""
+    parser = PlannerResponseParser()
+
+    response = make_valid_response()
+    del response["proposed_spec"]["model"]
+
+    with pytest.raises(PlannerValidationError) as exc_info:
+        parser.parse(response)
+
+    assert exc_info.value.is_invalid_recommendation_type is False
+
+
 def test_unsupported_response_type_is_rejected() -> None:
     """Unsupported provider response objects should be rejected."""
     parser = PlannerResponseParser()

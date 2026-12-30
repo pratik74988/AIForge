@@ -51,7 +51,8 @@ class PlannerResponseParser:
             return PlannerResult.model_validate(data)
         except ValidationError as exc:
             raise PlannerValidationError(
-                f"LLM output failed PlannerResult validation: {exc}"
+                f"LLM output failed PlannerResult validation: {exc}",
+                validation_errors=tuple(exc.errors()),
             ) from exc
 
     @staticmethod
