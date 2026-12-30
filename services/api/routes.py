@@ -31,7 +31,6 @@ from auth.ownership import (
     get_owned_project_or_default,
     get_owned_run_ids,
     mark_deployment_deleted,
-    record_deployment_ownership,
     record_registered_model_ownership,
     record_training_run_ownership,
     require_owned_deployment,
@@ -39,6 +38,14 @@ from auth.ownership import (
     require_owned_model,
     require_owned_run,
     sync_deployment_record,
+)
+from serving.quota import (
+    DeploymentNameConflictError,
+    DeploymentQuotaExceededError,
+    get_max_active_deployments_per_user,
+    get_user_active_deployment_count,
+    release_deployment_reservation,
+    reserve_deployment_slot,
 )
 from dataset_analyzer.profile.models import DatasetProfile
 from db.models import User
@@ -647,47 +654,103 @@ def _format_k8s_error(exc: ApiException, fallback: str) -> str:
     return detail
 
 
+@router.get("/deployments/quota")
+def get_deployment_quota(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    limit = get_max_active_deployments_per_user()
+    active_count = get_user_active_deployment_count(db, current_user.id)
+    return {
+        "limit": limit,
+        "active_count": active_count,
+        "remaining": max(0, limit - active_count),
+    }
+
+
 @router.post("/models/deploy", status_code=202)
 def deploy_model(
     request: DeploymentRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    reservation = None
     try:
         owned_model = require_owned_model(db, current_user.id, request.model_name)
-        result = deploy_registered_model(request)
-        record_deployment_ownership(
+        reservation = reserve_deployment_slot(
             db,
-            deployment_id=result.deployment_id,
             user_id=current_user.id,
             project_id=owned_model.project_id,
             registered_model_id=owned_model.id,
-            model_version=int(result.model_version),
-            kserve_deployment_name=result.deployment_name,
-            namespace=result.namespace,
+            model_version=int(request.version or 1),
+            kserve_deployment_name=request.deployment_name,
+            namespace=request.namespace,
+        )
+        # Tie the KServe predictor to the reserved DeploymentRecord so
+        # monitoring configs, ingest tokens, and metrics share one stable ID.
+        request.deployment_id = reservation.id
+        result = deploy_registered_model(request)
+        if request.version is None:
+            reservation.model_version = int(result.model_version)
+        sync_deployment_record(
+            db,
+            reservation,
             status=result.status,
             endpoint=result.endpoint,
             failure_reason=result.failure_reason,
         )
         return result.model_dump(mode="json")
 
+    except DeploymentQuotaExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "DEPLOYMENT_QUOTA_EXCEEDED",
+                "message": exc.message,
+                "limit": exc.limit,
+                "active_count": exc.active_count,
+            },
+        ) from exc
+
+    except DeploymentNameConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "DEPLOYMENT_NAME_CONFLICT",
+                "message": exc.message,
+                "deployment_name": exc.deployment_name,
+                "namespace": exc.namespace,
+            },
+        ) from exc
+
     except LookupError as exc:
+        if reservation is not None:
+            release_deployment_reservation(db, reservation, failure_reason=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     except FileExistsError as exc:
+        if reservation is not None:
+            release_deployment_reservation(db, reservation, failure_reason=str(exc))
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     except ValueError as exc:
+        if reservation is not None:
+            release_deployment_reservation(db, reservation, failure_reason=str(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     except ApiException as exc:
+        detail_msg = _format_k8s_error(exc, "Kubernetes deployment operation failed.")
+        if reservation is not None:
+            release_deployment_reservation(db, reservation, failure_reason=detail_msg)
         status_code = exc.status if exc.status in {403, 404, 409, 422} else 502
         raise HTTPException(
             status_code=status_code,
-            detail=_format_k8s_error(exc, "Kubernetes deployment operation failed."),
+            detail=detail_msg,
         ) from exc
 
     except Exception as exc:
+        if reservation is not None:
+            release_deployment_reservation(db, reservation, failure_reason=str(exc))
         raise HTTPException(
             status_code=500,
             detail=f"Model deployment failed: {exc}",

@@ -11,6 +11,7 @@ class DeploymentRequest(BaseModel):
 
     deployment_name: str = Field(min_length=1, max_length=253)
     namespace: str = Field(default="default", min_length=1)
+    deployment_id: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def validate_model_reference(self):
