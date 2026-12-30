@@ -15,6 +15,8 @@ from sqlalchemy import (
     Uuid,
     func,
     text,
+    JSON,
+    Float,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +70,24 @@ class User(Base):
         back_populates="owner",
         cascade="all, delete-orphan",
     )
+    monitoring_configs: Mapped[list["MonitoringConfig"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    reference_datasets: Mapped[list["ReferenceDataset"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    prediction_records: Mapped[list["PredictionRecord"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    monitoring_reports: Mapped[list["MonitoringReport"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    alert_rules: Mapped[list["AlertRule"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    alert_events: Mapped[list["AlertEvent"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Project(Base):
@@ -115,6 +135,24 @@ class Project(Base):
     deployments: Mapped[list[DeploymentRecord]] = relationship(
         back_populates="project",
         cascade="all, delete-orphan",
+    )
+    monitoring_configs: Mapped[list["MonitoringConfig"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    reference_datasets: Mapped[list["ReferenceDataset"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    prediction_records: Mapped[list["PredictionRecord"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    monitoring_reports: Mapped[list["MonitoringReport"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    alert_rules: Mapped[list["AlertRule"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    alert_events: Mapped[list["AlertEvent"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
     )
 
 
@@ -308,6 +346,24 @@ class DeploymentRecord(Base):
         index=True,
     )
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    monitoring_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    reference_dataset_uri: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+    )
+    drift_status: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+    performance_status: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -331,3 +387,475 @@ class DeploymentRecord(Base):
     registered_model: Mapped[RegisteredModelRecord] = relationship(
         back_populates="deployments",
     )
+    monitoring_config: Mapped["MonitoringConfig | None"] = relationship(
+        back_populates="deployment", uselist=False, cascade="all, delete-orphan"
+    )
+    reference_datasets: Mapped[list["ReferenceDataset"]] = relationship(
+        back_populates="deployment",
+    )
+    prediction_records: Mapped[list["PredictionRecord"]] = relationship(
+        back_populates="deployment", cascade="all, delete-orphan"
+    )
+    ground_truth_records: Mapped[list["GroundTruthRecord"]] = relationship(
+        back_populates="deployment", cascade="all, delete-orphan"
+    )
+    monitoring_reports: Mapped[list["MonitoringReport"]] = relationship(
+        back_populates="deployment", cascade="all, delete-orphan"
+    )
+    alert_rules: Mapped[list["AlertRule"]] = relationship(
+        back_populates="deployment", cascade="all, delete-orphan"
+    )
+    alert_events: Mapped[list["AlertEvent"]] = relationship(
+        back_populates="deployment", cascade="all, delete-orphan"
+    )
+
+
+class ReferenceDataset(Base):
+    __tablename__ = "reference_datasets"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "name",
+            "version",
+            name="uq_reference_datasets_project_name_version",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    project_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    deployment_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    artifact_uri: Mapped[str] = mapped_column(String(1024), nullable=False)
+    fingerprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_column: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    task_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    schema_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+
+    project: Mapped[Project] = relationship(back_populates="reference_datasets")
+    user: Mapped[User] = relationship(back_populates="reference_datasets")
+    deployment: Mapped["DeploymentRecord | None"] = relationship(
+        back_populates="reference_datasets"
+    )
+    monitoring_reports: Mapped[list["MonitoringReport"]] = relationship(
+        back_populates="reference_dataset",
+    )
+
+
+class MonitoringConfig(Base):
+    __tablename__ = "monitoring_configs"
+    __table_args__ = (
+        UniqueConstraint(
+            "deployment_id",
+            name="uq_monitoring_configs_deployment_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    capture_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    capture_sampling_rate: Mapped[float] = mapped_column(
+        Float(),
+        nullable=False,
+        default=1.0,
+        server_default=text("1.0"),
+    )
+    excluded_columns: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'"),
+    )
+    capture_features: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    ingest_token_hash: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    reference_dataset_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("reference_datasets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    schedule_interval_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default=text("60")
+    )
+    capture_retention_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default=text("30")
+    )
+    report_retention_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=90, server_default=text("90")
+    )
+    last_evaluated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    deployment: Mapped[DeploymentRecord] = relationship(back_populates="monitoring_config")
+    project: Mapped[Project] = relationship(back_populates="monitoring_configs")
+    user: Mapped[User] = relationship(back_populates="monitoring_configs")
+
+
+class PredictionRecord(Base):
+    __tablename__ = "prediction_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "deployment_id",
+            "prediction_id",
+            name="uq_prediction_records_deployment_prediction",
+        ),
+        Index("ix_prediction_records_deployment_predicted_at", "deployment_id", "predicted_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    prediction_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    model_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    protocol: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    features_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    prediction_value: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    predicted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+
+    deployment: Mapped[DeploymentRecord] = relationship(back_populates="prediction_records")
+    project: Mapped[Project] = relationship(back_populates="prediction_records")
+    user: Mapped[User] = relationship(back_populates="prediction_records")
+    ground_truth_records: Mapped[list["GroundTruthRecord"]] = relationship(
+        back_populates="prediction_record", cascade="all, delete-orphan"
+    )
+
+
+class GroundTruthRecord(Base):
+    __tablename__ = "ground_truth_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "deployment_id",
+            "prediction_id",
+            name="uq_ground_truth_records_deployment_prediction",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    prediction_record_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("prediction_records.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    prediction_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actual_value: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+
+    deployment: Mapped[DeploymentRecord] = relationship(back_populates="ground_truth_records")
+    prediction_record: Mapped[PredictionRecord] = relationship(back_populates="ground_truth_records")
+
+
+class MonitoringReport(Base):
+    __tablename__ = "monitoring_reports"
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    reference_dataset_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("reference_datasets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    report_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING", server_default=text("'PENDING'")
+    )
+    trigger: Mapped[str] = mapped_column(String(32), nullable=False)
+    window_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    window_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reference_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ground_truth_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    drift_detected: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    drift_share: Mapped[float | None] = mapped_column(Float(), nullable=True)
+    performance_degraded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    summary_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    html_artifact_uri: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    json_artifact_uri: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("ix_monitoring_reports_deployment_created_at", "deployment_id", "created_at"),
+    )
+
+    deployment: Mapped[DeploymentRecord] = relationship(back_populates="monitoring_reports")
+    project: Mapped[Project] = relationship(back_populates="monitoring_reports")
+    user: Mapped[User] = relationship(back_populates="monitoring_reports")
+    reference_dataset: Mapped["ReferenceDataset | None"] = relationship(
+        back_populates="monitoring_reports"
+    )
+
+
+class AlertRule(Base):
+    __tablename__ = "alert_rules"
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    metric_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    operator: Mapped[str] = mapped_column(String(8), nullable=False)
+    threshold: Mapped[float] = mapped_column(Float(), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    cooldown_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default=text("30")
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    last_triggered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    deployment: Mapped[DeploymentRecord] = relationship(back_populates="alert_rules")
+    project: Mapped[Project] = relationship(back_populates="alert_rules")
+    user: Mapped[User] = relationship(back_populates="alert_rules")
+    alert_events: Mapped[list["AlertEvent"]] = relationship(
+        back_populates="alert_rule", cascade="all, delete-orphan"
+    )
+
+
+class AlertEvent(Base):
+    __tablename__ = "alert_events"
+
+    id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        primary_key=True,
+        default=_uuid_str,
+    )
+    alert_rule_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("alert_rules.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("deployments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    metric_value: Mapped[float] = mapped_column(Float(), nullable=False)
+    threshold: Mapped[float] = mapped_column(Float(), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    alert_rule: Mapped[AlertRule] = relationship(back_populates="alert_events")
+    deployment: Mapped[DeploymentRecord] = relationship(back_populates="alert_events")
+    project: Mapped[Project] = relationship(back_populates="alert_events")
+    user: Mapped[User] = relationship(back_populates="alert_events")
