@@ -28,6 +28,6 @@ RUN apt-get update \
 COPY serving/__init__.py ./serving/__init__.py
 COPY serving/runtime/ ./serving/runtime/
 
-EXPOSE 8080 8081
+EXPOSE 8080 8081 9090
 
 ENTRYPOINT ["python", "-m", "serving.runtime.main"]

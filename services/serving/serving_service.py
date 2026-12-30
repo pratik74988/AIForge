@@ -175,7 +175,7 @@ class ServingService:
 
         now = datetime.now(timezone.utc)
         initial = DeploymentInfo(
-            deployment_id=str(uuid.uuid4()),
+            deployment_id=request.deployment_id or str(uuid.uuid4()),
             deployment_name=request.deployment_name,
             namespace=request.namespace,
             model_name=request.model_name,
@@ -188,6 +188,10 @@ class ServingService:
             updated_at=now,
         )
         recorded = self.deployment_tracker.upsert(initial)
+
+        # Propagate the stable deployment ID to the KServe predictor pod so
+        # Prometheus-scraped metrics can be associated with this deployment.
+        request.deployment_id = recorded.deployment_id
 
         self._executor.submit(
             self._run_deployment_job,
@@ -214,6 +218,7 @@ class ServingService:
                 status=DeploymentStatus.STAGING.value,
                 status_message="Staging model artifacts to Kubernetes PVC.",
             )
+            self._sync_to_db(ns, name, status=DeploymentStatus.STAGING.value)
 
             storage_uri = self.artifact_stager.stage_model(
                 model_uri=model_uri,
@@ -228,12 +233,50 @@ class ServingService:
                 storage_uri=storage_uri,
                 status_message="Creating KServe InferenceService.",
             )
+            self._sync_to_db(ns, name, status=DeploymentStatus.DEPLOYING.value)
+
+            # Read capture settings from the deployment's monitoring config
+            # (all opt-in, default false). If capture is enabled on a first
+            # deployment, ensure an ingest token and its Kubernetes Secret exist
+            # before the predictor starts referencing it.
+            capture_enabled = False
+            capture_features_enabled = False
+            excluded_columns: list[str] | None = None
+            ingest_token: str | None = None
+            if request.deployment_id:
+                from hashlib import sha256
+                from secrets import token_urlsafe
+
+                from db.models import MonitoringConfig
+                from db.session import session_scope
+                from sqlalchemy import select
+
+                with session_scope() as db:
+                    config = db.execute(
+                        select(MonitoringConfig).where(
+                            MonitoringConfig.deployment_id == request.deployment_id
+                        )
+                    ).scalar_one_or_none()
+                    if config is not None:
+                        capture_enabled = config.capture_enabled
+                        capture_features_enabled = config.capture_features
+                        excluded_columns = list(config.excluded_columns or [])
+                        if capture_enabled and config.ingest_token_hash is None:
+                            ingest_token = token_urlsafe(32)
+                            config.ingest_token_hash = sha256(
+                                ingest_token.encode("utf-8")
+                            ).hexdigest()
+                            db.commit()
 
             created = self.model_deployer.deploy(
                 request=request,
                 model_version=model_version,
                 model_uri=model_uri,
                 storage_uri=storage_uri,
+                capture_enabled=capture_enabled,
+                capture_features_enabled=capture_features_enabled,
+                excluded_columns=excluded_columns,
+                ingest_token=ingest_token,
             )
 
             self._sync_from_deployer(ns, name, created)
@@ -259,6 +302,12 @@ class ServingService:
                         failure_reason="InferenceService was deleted before becoming ready.",
                         status_message="InferenceService was deleted before becoming ready.",
                     )
+                    self._sync_to_db(
+                        ns,
+                        name,
+                        status=DeploymentStatus.FAILED.value,
+                        failure_reason="InferenceService was deleted before becoming ready.",
+                    )
                     return
 
                 self._sync_from_deployer(ns, name, current)
@@ -279,6 +328,12 @@ class ServingService:
                 failure_reason=timeout_msg,
                 status_message=timeout_msg,
             )
+            self._sync_to_db(
+                ns,
+                name,
+                status=DeploymentStatus.TIMEOUT.value,
+                failure_reason=timeout_msg,
+            )
 
         except TimeoutError as exc:
             reason = str(exc) or "Deployment operation timed out."
@@ -289,6 +344,12 @@ class ServingService:
                 failure_reason=reason,
                 status_message=reason,
             )
+            self._sync_to_db(
+                ns,
+                name,
+                status=DeploymentStatus.TIMEOUT.value,
+                failure_reason=reason,
+            )
         except ApiException as exc:
             reason = f"Kubernetes error: {_format_api_exception(exc)}"
             self.deployment_tracker.update(
@@ -297,6 +358,12 @@ class ServingService:
                 status=DeploymentStatus.FAILED.value,
                 failure_reason=reason,
                 status_message=reason,
+            )
+            self._sync_to_db(
+                ns,
+                name,
+                status=DeploymentStatus.FAILED.value,
+                failure_reason=reason,
             )
         except Exception as exc:
             reason = str(exc) or "Model deployment failed."
@@ -307,6 +374,249 @@ class ServingService:
                 failure_reason=reason,
                 status_message=reason,
             )
+            self._sync_to_db(
+                ns,
+                name,
+                status=DeploymentStatus.FAILED.value,
+                failure_reason=reason,
+            )
+
+    def _sync_to_db(
+        self,
+        namespace: str,
+        deployment_name: str,
+        status: str,
+        endpoint: str | None = None,
+        failure_reason: str | None = None,
+    ) -> None:
+        try:
+            from db.session import session_scope
+            from db.models import DeploymentRecord
+            from sqlalchemy import select
+            with session_scope() as db:
+                rec = db.scalar(
+                    select(DeploymentRecord).where(
+                        DeploymentRecord.kserve_deployment_name == deployment_name,
+                        DeploymentRecord.namespace == namespace,
+                        DeploymentRecord.deleted_at.is_(None),
+                    )
+                )
+                if rec:
+                    rec.status = status
+                    if endpoint is not None:
+                        rec.endpoint = endpoint
+                    if failure_reason is not None:
+                        rec.failure_reason = failure_reason
+        except Exception:
+            pass
+
+    def reconcile_startups(self, db) -> list[DeploymentInfo]:
+        """Reconcile active deployment records on startup against actual KServe state."""
+        from db.models import DeploymentRecord
+        from sqlalchemy import select
+
+        dialect = db.get_bind().dialect.name
+        stmt = select(DeploymentRecord).where(
+            DeploymentRecord.status.in_(("PENDING", "STAGING", "DEPLOYING")),
+            DeploymentRecord.deleted_at.is_(None),
+        )
+        if dialect == "postgresql":
+            stmt = stmt.with_for_update()
+        records = db.scalars(stmt).all()
+
+        reconciled = []
+        for record in records:
+            ns = record.namespace
+            name = record.kserve_deployment_name
+
+            tracked = self.deployment_tracker.get(ns, name)
+            if tracked is not None and tracked.status in TERMINAL_DEPLOYMENT_STATUSES:
+                continue
+
+            model_name = (
+                record.registered_model.mlflow_model_name
+                if record.registered_model
+                else "unknown"
+            )
+
+            if tracked is None:
+                initial_info = DeploymentInfo(
+                    deployment_id=record.id,
+                    deployment_name=name,
+                    namespace=ns,
+                    model_name=model_name,
+                    model_version=record.model_version,
+                    model_uri=f"models:/{model_name}/{record.model_version}",
+                    storage_uri="",
+                    status=record.status,
+                    status_message="Reconciling deployment state after startup.",
+                )
+                self.deployment_tracker.upsert(initial_info)
+
+            try:
+                live = self.model_deployer.get_deployment(
+                    deployment_name=name,
+                    namespace=ns,
+                )
+            except (LookupError, ApiException) as exc:
+                is_not_found = isinstance(exc, LookupError) or (
+                    isinstance(exc, ApiException) and exc.status == 404
+                )
+                if is_not_found:
+                    try:
+                        model_version_obj = self.registry_resolver.registry.get_model_version(
+                            model_name=model_name,
+                            version=record.model_version,
+                        )
+                        raw_uri = getattr(model_version_obj, "model_uri", None)
+                        model_uri = (
+                            str(raw_uri)
+                            if raw_uri and not type(raw_uri).__name__ == "MagicMock"
+                            else f"models:/{model_name}/{record.model_version}"
+                        )
+                    except Exception:
+                        model_uri = f"models:/{model_name}/{record.model_version}"
+
+                    request = DeploymentRequest(
+                        model_name=model_name,
+                        version=record.model_version,
+                        deployment_name=name,
+                        namespace=ns,
+                        deployment_id=record.id,
+                    )
+                    self.deployment_tracker.update(
+                        ns,
+                        name,
+                        status=DeploymentStatus.STAGING.value,
+                        status_message="Resuming interrupted deployment after restart.",
+                    )
+                    record.status = DeploymentStatus.STAGING.value
+                    db.commit()
+
+                    self._executor.submit(
+                        self._run_deployment_job,
+                        request,
+                        record.model_version,
+                        model_uri,
+                    )
+                    reconciled.append(self.deployment_tracker.get(ns, name))
+                    continue
+                else:
+                    reconciled.append(self.deployment_tracker.get(ns, name))
+                    continue
+            except Exception:
+                reconciled.append(self.deployment_tracker.get(ns, name))
+                continue
+
+            self._sync_from_deployer(ns, name, live)
+            synced = self.deployment_tracker.get(ns, name)
+
+            record.status = synced.status
+            record.endpoint = synced.endpoint
+            record.failure_reason = synced.failure_reason
+            db.commit()
+
+            if synced.status in TERMINAL_DEPLOYMENT_STATUSES:
+                reconciled.append(synced)
+                continue
+
+            request = DeploymentRequest(
+                model_name=model_name,
+                version=record.model_version,
+                deployment_name=name,
+                namespace=ns,
+                deployment_id=record.id,
+            )
+            try:
+                model_version_obj = self.registry_resolver.registry.get_model_version(
+                    model_name=model_name,
+                    version=record.model_version,
+                )
+                raw_uri = getattr(model_version_obj, "model_uri", None)
+                model_uri = (
+                    str(raw_uri)
+                    if raw_uri and not type(raw_uri).__name__ == "MagicMock"
+                    else f"models:/{model_name}/{record.model_version}"
+                )
+            except Exception:
+                model_uri = f"models:/{model_name}/{record.model_version}"
+
+            self._executor.submit(
+                self._resume_monitoring_job,
+                request,
+                record.model_version,
+                model_uri,
+            )
+            reconciled.append(synced)
+
+        return [r for r in reconciled if r is not None]
+
+    def _resume_monitoring_job(
+        self,
+        request: DeploymentRequest,
+        model_version: int,
+        model_uri: str,
+    ) -> None:
+        ns = request.namespace
+        name = request.deployment_name
+        deadline = time.monotonic() + self.readiness_timeout_seconds
+        while time.monotonic() < deadline:
+            time.sleep(self.poll_interval_seconds)
+            try:
+                current = self.model_deployer.get_deployment(
+                    deployment_name=name,
+                    namespace=ns,
+                )
+            except LookupError:
+                self.deployment_tracker.update(
+                    ns,
+                    name,
+                    status=DeploymentStatus.FAILED.value,
+                    failure_reason="InferenceService was deleted before becoming ready.",
+                    status_message="InferenceService was deleted before becoming ready.",
+                )
+                self._sync_to_db(
+                    ns,
+                    name,
+                    status=DeploymentStatus.FAILED.value,
+                    failure_reason="InferenceService was deleted before becoming ready.",
+                )
+                return
+
+            self._sync_from_deployer(ns, name, current)
+            synced = self.deployment_tracker.get(ns, name)
+            if synced:
+                self._sync_to_db(
+                    ns,
+                    name,
+                    status=synced.status,
+                    endpoint=synced.endpoint,
+                    failure_reason=synced.failure_reason,
+                )
+
+            if current.status in {
+                DeploymentStatus.READY.value,
+                DeploymentStatus.FAILED.value,
+            }:
+                return
+
+        timeout_msg = (
+            f"InferenceService readiness timed out after "
+            f"{self.readiness_timeout_seconds}s."
+        )
+        self.deployment_tracker.update(
+            ns,
+            name,
+            status=DeploymentStatus.TIMEOUT.value,
+            failure_reason=timeout_msg,
+            status_message=timeout_msg,
+        )
+        self._sync_to_db(
+            ns,
+            name,
+            status=DeploymentStatus.TIMEOUT.value,
+            failure_reason=timeout_msg,
+        )
 
     def _sync_from_deployer(
         self,

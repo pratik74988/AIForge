@@ -1,4 +1,5 @@
 
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -209,6 +210,338 @@ def test_transient_container_creating_maps_to_deploying():
     result = deployer.get_deployment("aiforge-test-model", "default")
 
     assert result.status == "DEPLOYING"
+
+
+def test_predictor_pod_has_prometheus_scrape_annotations(setup_deployer, deployment_request):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    deployer.deploy(
+        request=deployment_request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    annotations = body["spec"]["predictor"]["annotations"]
+
+    assert annotations["prometheus.io/scrape"] == "true"
+    assert annotations["prometheus.io/path"] == "/metrics"
+    assert annotations["prometheus.io/port"] == "9090"
+
+
+def test_predictor_pod_has_aiforge_labels(setup_deployer, deployment_request):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    deployer.deploy(
+        request=deployment_request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    labels = body["spec"]["predictor"]["labels"]
+
+    assert labels["aiforge.io/managed"] == "true"
+
+
+def test_predictor_pod_deployment_id_label_when_provided(setup_deployer):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    labels = body["spec"]["predictor"]["labels"]
+
+    assert labels["aiforge.io/deployment-id"] == "dep-123"
+    assert body["metadata"]["labels"]["aiforge.io/deployment-id"] == "dep-123"
+
+
+def test_predictor_pod_deployment_id_label_absent_when_not_provided(
+    setup_deployer, deployment_request
+):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    deployer.deploy(
+        request=deployment_request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    labels = body["spec"]["predictor"]["labels"]
+
+    assert "aiforge.io/deployment-id" not in labels
+
+
+def test_predictor_container_exposes_port_9090(setup_deployer, deployment_request):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    deployer.deploy(
+        request=deployment_request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    ports = body["spec"]["predictor"]["containers"][0]["ports"]
+
+    port_numbers = {p["containerPort"] for p in ports}
+    assert 9090 in port_numbers
+    assert 8080 in port_numbers
+
+
+def test_predictor_container_has_deployment_id_env(setup_deployer):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    env = {
+        e["name"]: e["value"]
+        for e in body["spec"]["predictor"]["containers"][0]["env"]
+    }
+
+    assert env["AIFORGE_DEPLOYMENT_ID"] == "dep-123"
+
+
+def test_predictor_container_has_model_version_env(setup_deployer):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    env = {
+        e["name"]: e["value"]
+        for e in body["spec"]["predictor"]["containers"][0]["env"]
+    }
+
+    assert env["AIFORGE_MODEL_VERSION"] == "2"
+
+
+def test_predictor_capture_enabled_false_by_default(setup_deployer, deployment_request):
+    """Capture is opt-in: disabled unless explicitly enabled."""
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    deployer.deploy(
+        request=deployment_request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    env = {
+        e["name"]: e["value"]
+        for e in body["spec"]["predictor"]["containers"][0]["env"]
+    }
+
+    assert env["AIFORGE_CAPTURE_ENABLED"] == "false"
+
+
+def test_predictor_capture_enabled_true_when_requested(setup_deployer):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+        capture_enabled=True,
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    env = {
+        e["name"]: e["value"]
+        for e in body["spec"]["predictor"]["containers"][0]["env"]
+    }
+
+    assert env["AIFORGE_CAPTURE_ENABLED"] == "true"
+
+
+def test_predictor_ingest_token_from_secret(setup_deployer):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    os.environ["AIFORGE_INGEST_URL"] = "http://127.0.0.1:8000/api/monitoring/ingest"
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+        capture_enabled=True,
+    )
+
+    body = api.create_namespaced_custom_object.call_args.kwargs["body"]
+    env = body["spec"]["predictor"]["containers"][0]["env"]
+
+    ingest_token_env = next(
+        (e for e in env if e["name"] == "AIFORGE_INGEST_TOKEN"), None
+    )
+    assert ingest_token_env is not None
+    assert ingest_token_env["valueFrom"]["secretKeyRef"]["name"] == (
+        "aiforge-ingest-token-dep-123"
+    )
+    assert ingest_token_env["valueFrom"]["secretKeyRef"]["key"] == "token"
+    ingest_url_env = next(
+        (e for e in env if e["name"] == "AIFORGE_INGEST_URL"), None
+    )
+    assert ingest_url_env is not None
+    assert ingest_url_env["value"] == "http://127.0.0.1:8000/api/monitoring/ingest"
+
+
+def test_predictor_excluded_columns_from_config(setup_deployer):
+    deployer, api = setup_deployer
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+        capture_enabled=True,
+        capture_features_enabled=True,
+        excluded_columns=["email", "phone"],
+    )
+
+    env = {
+        e["name"]: e.get("value")
+        for e in api.create_namespaced_custom_object.call_args.kwargs["body"][
+            "spec"
+        ]["predictor"]["containers"][0]["env"]
+    }
+    assert env["AIFORGE_CAPTURE_ENABLED"] == "true"
+    assert env["AIFORGE_CAPTURE_FEATURES_ENABLED"] == "true"
+    assert env["AIFORGE_EXCLUDED_COLUMNS"] == '["email", "phone"]'
+
+
+def test_ingest_secret_created_before_inferenceservice(setup_deployer):
+    deployer, api = setup_deployer
+    core_api = Mock()
+    deployer.core_api = core_api
+    api.create_namespaced_custom_object.return_value = make_resource()
+
+    parent = Mock()
+    parent.attach_mock(core_api.create_namespaced_secret, "create_secret")
+    parent.attach_mock(api.create_namespaced_custom_object, "create_isvc")
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    deployer.deploy(
+        request=request,
+        model_version=2,
+        model_uri="models:/aiforge-test-model/2",
+        storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+        capture_enabled=True,
+        ingest_token="raw-token",
+    )
+
+    assert [call[0] for call in parent.mock_calls] == [
+        "create_secret",
+        "create_isvc",
+    ]
+    secret = core_api.create_namespaced_secret.call_args.kwargs["body"]
+    assert secret.metadata.name == "aiforge-ingest-token-dep-123"
+    assert secret.string_data == {"token": "raw-token"}
+
+
+def test_capture_enabled_requires_existing_ingest_secret(setup_deployer):
+    deployer, api = setup_deployer
+    core_api = Mock()
+    core_api.read_namespaced_secret.side_effect = ApiException(status=404)
+    deployer.core_api = core_api
+
+    request = DeploymentRequest(
+        model_name="aiforge-test-model",
+        version=2,
+        deployment_name="aiforge-test-model",
+        namespace="default",
+        deployment_id="dep-123",
+    )
+    with pytest.raises(RuntimeError, match="aiforge-ingest-token-dep-123"):
+        deployer.deploy(
+            request=request,
+            model_version=2,
+            model_uri="models:/aiforge-test-model/2",
+            storage_uri="pvc://aiforge-model-storage/aiforge-test-model",
+            capture_enabled=True,
+        )
+    api.create_namespaced_custom_object.assert_not_called()
 
 
 def test_transient_ingress_not_created_maps_to_deploying():

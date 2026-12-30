@@ -161,9 +161,13 @@ def test_start_deployment_tracks_async_to_ready(components):
 
     from serving.serving_service import ServingService
 
-    deployer.get_deployment.side_effect = [
-        LookupError("not created yet"),
-        DeploymentInfo(
+    call_count = 0
+    def mock_get_deployment(deployment_name, namespace):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            raise LookupError("not created yet")
+        return DeploymentInfo(
             deployment_name="test-deployment",
             namespace="default",
             model_name="aiforge-test-model",
@@ -172,8 +176,8 @@ def test_start_deployment_tracks_async_to_ready(components):
             storage_uri="pvc://aiforge-model-artifacts/test-deployment",
             status="READY",
             endpoint="http://test-deployment.default.example.com",
-        ),
-    ]
+        )
+    deployer.get_deployment.side_effect = mock_get_deployment
 
     service = ServingService(
         registry_resolver=resolver,

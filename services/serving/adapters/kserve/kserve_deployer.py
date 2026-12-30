@@ -1,4 +1,6 @@
 
+import json
+import os
 from datetime import datetime, timezone
 import re
 
@@ -48,11 +50,106 @@ class KServeDeployer(ModelDeployer):
         model_version: int,
         model_uri: str,
         storage_uri: str,
+        capture_enabled: bool = False,
+        capture_features_enabled: bool = False,
+        excluded_columns: list[str] | None = None,
     ) -> dict:
         pvc_name, sub_path = self._parse_pvc_uri(
             storage_uri=storage_uri,
             deployment_name=request.deployment_name,
         )
+
+        prometheus_annotations = {
+            "prometheus.io/scrape": "true",
+            "prometheus.io/path": "/metrics",
+            "prometheus.io/port": "9090",
+        }
+
+        prometheus_labels = {
+            "aiforge.io/managed": "true",
+        }
+        if request.deployment_id:
+            prometheus_labels["aiforge.io/deployment-id"] = request.deployment_id
+
+        env = [
+            {
+                "name": "STORAGE_URI",
+                "value": storage_uri,
+            },
+            {
+                "name": "MODEL_NAME",
+                "value": request.model_name,
+            },
+            {
+                "name": "MODEL_VERSION",
+                "value": str(model_version),
+            },
+            {
+                "name": "MODEL_PATH",
+                "value": "/aiforge/models/model.skops",
+            },
+        ]
+        if request.deployment_id:
+            env.append(
+                {
+                    "name": "AIFORGE_DEPLOYMENT_ID",
+                    "value": request.deployment_id,
+                }
+            )
+            env.append(
+                {
+                    "name": "AIFORGE_MODEL_VERSION",
+                    "value": str(model_version),
+                }
+            )
+        # Capture is opt-in: only inject AIFORGE_CAPTURE_ENABLED when explicitly
+        # enabled for this deployment.
+        env.append(
+            {
+                "name": "AIFORGE_CAPTURE_ENABLED",
+                "value": "true" if capture_enabled else "false",
+            }
+        )
+        # Feature capture is opt-in: even when capture is enabled, raw feature
+        # payloads are not captured unless explicitly allowed.
+        env.append(
+            {
+                "name": "AIFORGE_CAPTURE_FEATURES_ENABLED",
+                "value": "true" if capture_features_enabled else "false",
+            }
+        )
+        ingest_url = os.getenv("AIFORGE_INGEST_URL")
+        if ingest_url:
+            env.append({"name": "AIFORGE_INGEST_URL", "value": ingest_url})
+            # Ingest token is delivered via a Kubernetes Secret (never hardcoded
+            # or committed). deploy() ensures the Secret exists before the
+            # predictor starts referencing it.
+            if request.deployment_id:
+                env.append(
+                    {
+                        "name": "AIFORGE_INGEST_TOKEN",
+                        "valueFrom": {
+                            "secretKeyRef": {
+                                "name": self.ingest_secret_name(request.deployment_id),
+                                "key": "token",
+                            }
+                        },
+                    }
+                )
+        if excluded_columns is not None:
+            env.append(
+                {
+                    "name": "AIFORGE_EXCLUDED_COLUMNS",
+                    "value": json.dumps(excluded_columns),
+                }
+            )
+        elif os.getenv("AIFORGE_EXCLUDED_COLUMNS"):
+            env.append(
+                {
+                    "name": "AIFORGE_EXCLUDED_COLUMNS",
+                    "value": os.getenv("AIFORGE_EXCLUDED_COLUMNS", ""),
+                }
+            )
 
         return {
             "apiVersion": f"{self.GROUP}/{self.VERSION}",
@@ -60,6 +157,7 @@ class KServeDeployer(ModelDeployer):
             "metadata": {
                 "name": request.deployment_name,
                 "namespace": request.namespace,
+                "labels": dict(prometheus_labels),
                 "annotations": {
                     "serving.kserve.io/deploymentMode": "Standard",
                     "aiforge.io/model-name": request.model_name,
@@ -70,31 +168,22 @@ class KServeDeployer(ModelDeployer):
             },
             "spec": {
                 "predictor": {
+                    "annotations": prometheus_annotations,
+                    "labels": prometheus_labels,
                     "containers": [
                        {
                         "name": "kserve-container",
                         "image": self.runtime_image,
-                        "env": [
-                            {
-                                "name": "STORAGE_URI",
-                                "value": storage_uri,
-                            },
-                            {
-                                "name": "MODEL_NAME",
-                                "value": request.model_name,
-                            },
-                            {
-                                "name": "MODEL_VERSION",
-                                "value": str(model_version),
-                            },
-                            {
-                                "name": "MODEL_PATH",
-                                "value": "/aiforge/models/model.skops",
-                            },
-                        ],
+                        "env": env,
                         "ports": [
                             {
                                 "containerPort": 8080,
+                                "name": "http",
+                                "protocol": "TCP",
+                            },
+                            {
+                                "containerPort": 9090,
+                                "name": "metrics",
                                 "protocol": "TCP",
                             }
                         ],
@@ -376,18 +465,94 @@ class KServeDeployer(ModelDeployer):
             updated_at=datetime.now(timezone.utc),
         )
 
+    @staticmethod
+    def ingest_secret_name(deployment_id: str) -> str:
+        return f"aiforge-ingest-token-{deployment_id}"
+
+    @staticmethod
+    def ensure_ingest_secret(
+        core_api,
+        deployment_id: str,
+        raw_token: str,
+        namespace: str = "default",
+    ) -> None:
+        """Create or replace the ingest-token Secret before referencing it."""
+        if core_api is None:
+            raise RuntimeError(
+                "Kubernetes CoreV1Api is required to manage the ingest token Secret."
+            )
+        secret = client.V1Secret(
+            api_version="v1",
+            kind="Secret",
+            metadata=client.V1ObjectMeta(
+                name=KServeDeployer.ingest_secret_name(deployment_id),
+                namespace=namespace,
+            ),
+            string_data={"token": raw_token},
+            type="Opaque",
+        )
+        try:
+            core_api.create_namespaced_secret(
+                namespace=namespace, body=secret
+            )
+        except ApiException as exc:
+            if exc.status != 409:
+                raise
+            core_api.replace_namespaced_secret(
+                name=KServeDeployer.ingest_secret_name(deployment_id),
+                namespace=namespace,
+                body=secret,
+            )
+
     def deploy(
         self,
         request: DeploymentRequest,
         model_version: int,
         model_uri: str,
         storage_uri: str,
+        capture_enabled: bool = False,
+        capture_features_enabled: bool = False,
+        excluded_columns: list[str] | None = None,
+        ingest_token: str | None = None,
     ) -> DeploymentInfo:
+        # Secret must exist before the predictor references it via
+        # valueFrom.secretKeyRef; otherwise the pod fails with
+        # CreateContainerConfigError.
+        if (
+            capture_enabled
+            and request.deployment_id
+            and (ingest_token or os.getenv("AIFORGE_INGEST_URL"))
+        ):
+            secret_name = self.ingest_secret_name(request.deployment_id)
+            if ingest_token:
+                self.ensure_ingest_secret(
+                    self.core_api,
+                    request.deployment_id,
+                    ingest_token,
+                    namespace=request.namespace,
+                )
+            elif self.core_api is not None:
+                try:
+                    self.core_api.read_namespaced_secret(
+                        name=secret_name, namespace=request.namespace
+                    )
+                except ApiException as exc:
+                    if exc.status == 404:
+                        raise RuntimeError(
+                            f"Ingest token Secret '{secret_name}' does not exist "
+                            f"in namespace '{request.namespace}'. Rotate the ingest "
+                            "token before enabling capture."
+                        ) from exc
+                    raise
+
         resource = self._build_resource(
             request=request,
             model_version=model_version,
             model_uri=model_uri,
             storage_uri=storage_uri,
+            capture_enabled=capture_enabled,
+            capture_features_enabled=capture_features_enabled,
+            excluded_columns=excluded_columns,
         )
 
         created = self.api.create_namespaced_custom_object(
